@@ -1,0 +1,12 @@
+{
+  "name": "basketball-rush-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ngrok": "^5.0.0-beta.2",
+    "ws": "^8.18.0"
+  }
+}
