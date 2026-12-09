@@ -26,7 +26,7 @@ const rooms = new Map();
 const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
 const bcast = (r, m, except) => r.players.forEach(p => p.ws !== except && send(p.ws, m));
 const pub = r => ({
-  code: r.code, max: r.max, state: r.state, turn: r.turn, host: r.host,
+  code: r.code, max: r.max, dur: r.dur, state: r.state, turn: r.turn, host: r.host,
   players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone }))
 });
 const sendRoom = r => bcast(r, { t: 'room', room: pub(r), left: r.left });
@@ -39,14 +39,24 @@ function newCode() {
 
 function endGame(r) { r.state = 'over'; clearInterval(r.iv); sendRoom(r); }
 
-function startGame(r) {
-  r.state = 'play'; r.turn = 0; r.left = DUR;
-  r.players.forEach(p => p.score = 0);
-  clearInterval(r.iv);
+function beginPlay(r) {
+  r.state = 'play'; r.left = r.dur;
   r.iv = setInterval(() => {
     if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
   }, 1000);
   sendRoom(r);
+}
+
+function startGame(r) {
+  clearInterval(r.iv);
+  r.state = 'count'; r.turn = 0; r.left = r.dur;
+  r.players.forEach(p => p.score = 0);
+  let n = 3;
+  sendRoom(r); bcast(r, { t: 'cd', n });
+  r.iv = setInterval(() => {
+    n--; bcast(r, { t: 'cd', n });
+    if (n <= 0) { clearInterval(r.iv); beginPlay(r); }
+  }, 1000);
 }
 
 function join(ws, r, name) {
@@ -75,7 +85,7 @@ wss.on('connection', ws => {
     const r = ws.room;
     if (m.t === 'create') {
       leave(ws);
-      const room = { code: newCode(), max: Math.min(8, Math.max(2, m.max | 0)), state: 'lobby', turn: 0, left: 0, host: null, nid: 0, players: [] };
+      const room = { code: newCode(), max: Math.min(8, Math.max(2, m.max | 0)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
       rooms.set(room.code, room);
       join(ws, room, m.name);
     } else if (m.t === 'join') {

@@ -33,12 +33,18 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
 <div id="hud"><span id="chips" style="display:contents"></span><span id="tm"></span></div>
 <div id="ui">
  <div class="panel" id="menu">
-  <h1>Basketball rush</h1>
+  <h1 id="mh">Basketball rush</h1>
   <input id="name" placeholder="Your name" maxlength="12">
-  <div class="row"><select id="max"></select><button id="create">Create room</button></div>
+  <div id="cr">
+  <select id="max"></select>
+  <div class="sm" style="margin:0 0 6px;text-align:left">Game time: minutes and seconds</div>
+  <div class="row"><input id="dm" type="number" min="0" max="60" value="0" placeholder="Minutes"><input id="ds" type="number" min="0" max="59" value="30" placeholder="Seconds"></div>
+  <button id="create">Create room</button>
   <hr>
+  </div>
   <input id="code" placeholder="Room code" maxlength="4" style="text-transform:uppercase">
-  <button id="join" class="alt">Join room</button>
+  <button id="join">Join room</button>
+  <button id="newroom" class="alt" style="display:none">Create a new room instead</button>
   <div id="err"></div>
  </div>
  <div class="panel" id="lobby">
@@ -60,8 +66,10 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
  </div>
 </div>
 <script>
+const fmt=t=>t>=60?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):t+'s';
 const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
 let W,H,G,S,floorY,r,maxDrag,hoop,ball,state='wait',timeLeft=0,scored=false,timer=0,sway=0,msg='',msgT=0,drag=false,st={x:0,y:0},cur={x:0,y:0},T=0,last=performance.now();
+let cdTxt='',cdT=0,acc=0;const H_STEP=1/240;
 let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null;
 
 /* ---------- network ---------- */
@@ -74,7 +82,7 @@ function onMsg(m){
  if(m.t==='joined')me=m.id;
  else if(m.t==='room'){room=m.room;if(m.left!=null)timeLeft=m.left;showRoom()}
  else if(m.t==='tick')timeLeft=m.left;
- else if(m.t==='ball')tgt=m;
+ else if(m.t==='cd'){cdTxt=m.n>0?String(m.n):'Start!';cdT=m.n>0?1:0.9}
  else if(m.t==='score'){const p=room&&room.players.find(p=>p.id===m.id);if(p)p.score=m.score;
   renderHud()}
  else if(m.t==='err')$('err').textContent=m.msg}
@@ -89,9 +97,10 @@ function inviteLink(){const local=/^(localhost|127\.)/.test(location.hostname);
  const base=local&&info&&info.ips[0]?'http://'+info.ips[0]+':'+info.port:location.origin;return base+'/?room='+room.code}
 function showRoom(){
  if(room.state==='lobby'){lastTurn=-1;state='wait';$('hud').style.display='none';show('lobby');renderLobby()}
+ else if(room.state==='count'){lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
  else if(room.state==='play'){
   show(null);$('hud').style.display='flex';
-  if(lastTurn!==0){lastTurn=0;state='idle';drag=false;reset();msg='Go!';msgT=1.2}
+  if(lastTurn!==0){lastTurn=0;state='idle';drag=false;reset()}
   renderHud()}
  else{lastTurn=-1;state='wait';$('hud').style.display='none';show('over');renderResult()}}
 function renderLobby(){
@@ -101,7 +110,7 @@ function renderLobby(){
   const dot=el('span',null);dot.className='dot';dot.style.background='hsl('+hue(p)+',80%,60%)';n.prepend(dot);
   d.append(n,el('span',p.id===room.host?'host':''));L.append(d)});
  const left=room.max-room.players.length,host=room.host===me;
- $('lstat').textContent='Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.';
+ $('lstat').textContent='Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.';
  $('start').style.display=host&&room.players.length>=2?'block':'none'}
 function renderHud(){
  const c=$('chips');c.replaceChildren();const s=shooter();
@@ -114,7 +123,9 @@ function renderResult(){
  pl.forEach((p,i)=>{const d=el('div',null);d.className='pl';d.append(el('span',(i+1)+'. '+p.name+(p.id===me?' (you)':'')),el('span',p.score));R.append(d)});
  const host=room.host===me;$('again').style.display=host?'block':'none';$('ostat').textContent=host?'':'Waiting for the host to restart.'}
 const name=()=>$('name').value.trim()||'Player';
-$('create').onclick=()=>{$('err').textContent='';send({t:'create',name:name(),max:+$('max').value})};
+$('create').onclick=()=>{$('err').textContent='';const d=(+$('dm').value||0)*60+(+$('ds').value||0);
+ if(d<5||d>3600){$('err').textContent='Game time must be between 5 seconds and 60 minutes';return}
+ send({t:'create',name:name(),max:+$('max').value,dur:d})};
 $('join').onclick=()=>{$('err').textContent='';send({t:'join',name:name(),code:$('code').value})};
 $('start').onclick=()=>send({t:'start'});
 $('again').onclick=()=>send({t:'restart'});
@@ -124,7 +135,7 @@ $('copy').onclick=()=>{const t=inviteLink();(navigator.clipboard?navigator.clipb
 for(let i=2;i<=8;i++){const o=el('option',i+' players');o.value=i;$('max').append(o)}
 $('max').value=2;
 fetch('/info').then(r=>r.json()).then(j=>info=j).catch(()=>{});
-const qr=new URLSearchParams(location.search).get('room');if(qr)$('code').value=qr.toUpperCase();
+const qr=new URLSearchParams(location.search).get('room');if(qr){$('code').value=qr.toUpperCase();$('cr').style.display='none';$('mh').textContent='Join the game';$('newroom').style.display='block';$('newroom').onclick=()=>{location.href=location.pathname}}
 show('menu');connect();
 
 /* ---------- game (from the original) ---------- */
@@ -194,21 +205,22 @@ function draw(){
  if(drag){const v=launch(cur.x-st.x,st.y-cur.y);
   x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=2;x.beginPath();x.moveTo(st.x,st.y);x.lineTo(cur.x,cur.y);x.stroke();
   if(v){let px=ball.x,py=ball.y,vx=v.vx,vy=v.vy;x.fillStyle='rgba(255,255,255,.75)';
-   for(let i=0;i<9;i++){for(let k=0;k<2;k++){vy+=G*0.015;px+=vx*0.015;py+=vy*0.015}x.beginPath();x.arc(px,py,Math.max(2,4-i*0.2),0,7);x.fill()}}}
+   for(let i=0;i<9;i++){for(let k=0;k<7;k++){vy+=G/240;px+=vx/240;py+=vy/240}x.beginPath();x.arc(px,py,Math.max(2,4-i*0.2),0,7);x.fill()}}}
  const big=Math.max(28,r*1.7);x.textAlign='center';
  if(state==='idle'&&!drag&&isMine()&&shooter().score===0){x.font=Math.max(14,r*0.62)+'px Georgia,serif';x.fillStyle='rgba(255,255,255,.8)';
   x.fillText('Click the ball, drag upward, then release. The hoop moves faster as you score.',W/2,H-18)}
+ if(cdT>0){x.globalAlpha=Math.min(1,cdT*2);x.fillStyle='#ffd27a';x.font='700 '+big*(cdTxt==='Start!'?2:3)+'px Georgia,serif';x.fillText(cdTxt,W/2,H*0.45);x.globalAlpha=1}
  if(msgT>0){x.globalAlpha=Math.min(1,msgT*2);x.fillStyle='#ffd27a';x.font='700 '+big+'px Georgia,serif';x.fillText(msg,W/2,H*0.22);x.globalAlpha=1}}
 
-function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.033,(n-last)/1000);last=n;T+=dt;
+function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.1,(n-last)/1000);last=n;T+=dt;
  const s=shooter();
  if(s){timeLeft=Math.max(0,timeLeft-dt);
   if(isMine()){
    const amp=Math.min(H*0.17,H*0.03+s.score*H*0.02);hoop.y=hoop.y0+Math.sin(T*(1.6+Math.min(s.score,8)*0.25))*amp;
-   for(let i=0;i<3;i++)step(dt/3);
+   acc+=dt;while(acc>=H_STEP){step(H_STEP);acc-=H_STEP}
   }else if(tgt){ball.x+=(tgt.x*W-ball.x)*0.5;ball.y+=(tgt.y*H-ball.y)*0.5;ball.a=tgt.a;hoop.y+=(tgt.h*H-hoop.y)*0.5}
-  const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=t+'s';$('tm').className=t<=5?'low':''}}
- sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);draw()}
+  const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=fmt(t);$('tm').className=t<=5?'low':''}}
+ sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);cdT=Math.max(0,cdT-dt);draw()}
 addEventListener('resize',layout);layout();requestAnimationFrame(loop);
 </script>
 </body>
