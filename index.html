@@ -30,6 +30,7 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
 </head>
 <body>
 <canvas id="c"></canvas>
+<div id="rc" style="position:fixed;bottom:10px;left:50%;transform:translateX(-50%);background:#d6402f;padding:6px 14px;border-radius:14px;display:none;z-index:9">Reconnecting…</div>
 <div id="hud"><span id="chips" style="display:contents"></span><span id="tm"></span></div>
 <div id="ui">
  <div class="panel" id="menu">
@@ -74,18 +75,23 @@ let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null;
 
 /* ---------- network ---------- */
 const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+let sess=null;try{sess=JSON.parse(sessionStorage.getItem('s'))}catch(e){}
+const saveSess=()=>{try{sess?sessionStorage.setItem('s',JSON.stringify(sess)):sessionStorage.removeItem('s')}catch(e){}};
 function connect(){
+ if(ws&&ws.readyState<2)return;
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+ ws.onopen=()=>{$('rc').style.display='none';if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
  ws.onmessage=e=>onMsg(JSON.parse(e.data));
- ws.onclose=()=>{room=null;me=null;show('menu');$('hud').style.display='none';$('err').textContent='Disconnected. Reload the page.'}}
+ ws.onclose=()=>{if(sess)$('rc').style.display='block';else{room=null;me=null;show('menu');$('hud').style.display='none';$('err').textContent='Connection lost. Reconnecting...'}setTimeout(connect,1500)}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)connect()});
 function onMsg(m){
- if(m.t==='joined')me=m.id;
- else if(m.t==='room'){room=m.room;if(m.left!=null)timeLeft=m.left;showRoom()}
+ if(m.t==='joined'){me=m.id;sess={code:sess&&sess.code||null,token:m.token};saveSess()}
+ else if(m.t==='room'){room=m.room;if(sess){sess.code=m.room.code;saveSess()}if(m.left!=null)timeLeft=m.left;showRoom()}
  else if(m.t==='tick')timeLeft=m.left;
  else if(m.t==='cd'){cdTxt=m.n>0?String(m.n):'Start!';cdT=m.n>0?1:0.9}
  else if(m.t==='score'){const p=room&&room.players.find(p=>p.id===m.id);if(p)p.score=m.score;
   renderHud()}
- else if(m.t==='err')$('err').textContent=m.msg}
+ else if(m.t==='err'){if(m.expired){sess=null;saveSess();room=null;me=null;$('hud').style.display='none';show('menu')}$('err').textContent=m.msg}}
 const shooter=()=>room&&room.state==='play'?room.players.find(p=>p.id===me)||null:null;
 const isMine=()=>!!shooter();
 const hue=p=>p?(p.id*53+20)%360:20;
@@ -129,7 +135,7 @@ $('create').onclick=()=>{$('err').textContent='';const d=(+$('dm').value||0)*60+
 $('join').onclick=()=>{$('err').textContent='';send({t:'join',name:name(),code:$('code').value})};
 $('start').onclick=()=>send({t:'start'});
 $('again').onclick=()=>send({t:'restart'});
-const leaveRoom=()=>{send({t:'leave'});room=null;me=null;state='wait';$('hud').style.display='none';$('err').textContent='';show('menu')};
+const leaveRoom=()=>{sess=null;saveSess();send({t:'leave'});room=null;me=null;state='wait';$('hud').style.display='none';$('err').textContent='';show('menu')};
 $('lleave').onclick=$('oleave').onclick=leaveRoom;
 $('copy').onclick=()=>{const t=inviteLink();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{}).finally(()=>{$('copy').textContent='Copied!';setTimeout(()=>$('copy').textContent='Copy invite link',1200)})};
 for(let i=2;i<=8;i++){const o=el('option',i+' players');o.value=i;$('max').append(o)}

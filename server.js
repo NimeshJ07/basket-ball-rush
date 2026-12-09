@@ -23,7 +23,7 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocketServer({ server });
 const rooms = new Map();
-const send = (ws, m) => ws.readyState === 1 && ws.send(JSON.stringify(m));
+const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const bcast = (r, m, except) => r.players.forEach(p => p.ws !== except && send(p.ws, m));
 const pub = r => ({
   code: r.code, max: r.max, dur: r.dur, state: r.state, turn: r.turn, host: r.host,
@@ -60,9 +60,9 @@ function startGame(r) {
 }
 
 function join(ws, r, name) {
-  const p = { id: r.nid++, name: String(name || '').trim().slice(0, 12) || 'Player', score: 0, ws, gone: false };
+  const p = { id: r.nid++, name: String(name || '').trim().slice(0, 12) || 'Player', score: 0, ws, gone: false, token: Math.random().toString(36).slice(2) + Date.now().toString(36) };
   r.players.push(p); ws.room = r; ws.player = p;
-  send(ws, { t: 'joined', id: p.id });
+  send(ws, { t: 'joined', id: p.id, token: p.token });
   if (r.host == null) r.host = p.id;
   sendRoom(r);
   if (r.players.length >= r.max) startGame(r);
@@ -72,6 +72,18 @@ function leave(ws) {
   const r = ws.room, p = ws.player;
   if (!r) return;
   ws.room = ws.player = null;
+  removeP(r, p);
+}
+// connection lost: keep the seat for 45s so the player can reconnect
+function drop(ws) {
+  const r = ws.room, p = ws.player;
+  if (!r || !p || p.ws !== ws) return;
+  p.ws = null;
+  p.timer = setTimeout(() => removeP(r, p), 45000);
+}
+function removeP(r, p) {
+  if (!r.players.includes(p) || p.gone) return;
+  clearTimeout(p.timer); p.ws = null;
   if (r.state === 'lobby') r.players = r.players.filter(q => q !== p); else p.gone = true;
   const live = r.players.filter(q => !q.gone);
   if (!live.length) { clearInterval(r.iv); rooms.delete(r.code); return; }
@@ -79,7 +91,11 @@ function leave(ws) {
   sendRoom(r);
 }
 
+// keep-alive: stops proxies (Render, ngrok) from closing idle sockets
+setInterval(() => wss.clients.forEach(ws => { if (ws.dead) return ws.terminate(); ws.dead = true; ws.ping(); }), 25000);
+
 wss.on('connection', ws => {
+  ws.on('pong', () => ws.dead = false);
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
     const r = ws.room;
@@ -94,6 +110,15 @@ wss.on('connection', ws => {
       if (!room) return send(ws, { t: 'err', msg: 'Room not found' });
       if (room.state !== 'lobby') return send(ws, { t: 'err', msg: 'Game already started' });
       join(ws, room, m.name);
+    } else if (m.t === 'rejoin') {
+      const room = rooms.get(String(m.code || '').toUpperCase());
+      const p = room && room.players.find(q => q.token === m.token && !q.gone);
+      if (!p) return send(ws, { t: 'err', msg: 'Session expired. Join again.', expired: true });
+      clearTimeout(p.timer);
+      if (p.ws && p.ws !== ws) { p.ws.room = p.ws.player = null; try { p.ws.close(); } catch {} }
+      p.ws = ws; ws.room = room; ws.player = p;
+      send(ws, { t: 'joined', id: p.id, token: p.token });
+      send(ws, { t: 'room', room: pub(room), left: room.left });
     } else if (!r) return;
     else if (m.t === 'start' && r.state === 'lobby' && ws.player.id === r.host && r.players.length >= 2) startGame(r);
     else if (m.t === 'restart' && r.state === 'over' && ws.player.id === r.host) {
@@ -105,7 +130,7 @@ wss.on('connection', ws => {
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
     } else if (m.t === 'leave') leave(ws);
   });
-  ws.on('close', () => leave(ws));
+  ws.on('close', () => drop(ws));
 });
 
 server.listen(PORT, '0.0.0.0', () => {
