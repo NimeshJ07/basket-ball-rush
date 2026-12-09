@@ -76,10 +76,10 @@ function onMsg(m){
  else if(m.t==='tick')timeLeft=m.left;
  else if(m.t==='ball')tgt=m;
  else if(m.t==='score'){const p=room&&room.players.find(p=>p.id===m.id);if(p)p.score=m.score;
-  if(m.id!==me){sway=1;msg='+1';msgT=.6}renderHud()}
+  renderHud()}
  else if(m.t==='err')$('err').textContent=m.msg}
-const shooter=()=>room&&room.state==='play'?room.players[room.turn%room.players.length]:null;
-const isMine=()=>{const s=shooter();return !!s&&s.id===me};
+const shooter=()=>room&&room.state==='play'?room.players.find(p=>p.id===me)||null:null;
+const isMine=()=>!!shooter();
 const hue=p=>p?(p.id*53+20)%360:20;
 
 /* ---------- UI ---------- */
@@ -91,8 +91,7 @@ function showRoom(){
  if(room.state==='lobby'){lastTurn=-1;state='wait';$('hud').style.display='none';show('lobby');renderLobby()}
  else if(room.state==='play'){
   show(null);$('hud').style.display='flex';
-  if(room.turn!==lastTurn){lastTurn=room.turn;const mine=isMine(),s=shooter();
-   tgt=null;state=mine?'idle':'wait';drag=false;reset();msg=mine?'Your turn!':s.name+"'s turn";msgT=1.4}
+  if(lastTurn!==0){lastTurn=0;state='idle';drag=false;reset();msg='Go!';msgT=1.2}
   renderHud()}
  else{lastTurn=-1;state='wait';$('hud').style.display='none';show('over');renderResult()}}
 function renderLobby(){
@@ -207,7 +206,6 @@ function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.033,(n-last)/10
   if(isMine()){
    const amp=Math.min(H*0.17,H*0.03+s.score*H*0.02);hoop.y=hoop.y0+Math.sin(T*(1.6+Math.min(s.score,8)*0.25))*amp;
    for(let i=0;i<3;i++)step(dt/3);
-   sendT+=dt;if(sendT>0.033){sendT=0;send({t:'ball',x:ball.x/W,y:ball.y/H,a:ball.a,h:hoop.y/H})}
   }else if(tgt){ball.x+=(tgt.x*W-ball.x)*0.5;ball.y+=(tgt.y*H-ball.y)*0.5;ball.a=tgt.a;hoop.y+=(tgt.h*H-hoop.y)*0.5}
   const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=t+'s';$('tm').className=t<=5?'low':''}}
  sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);draw()}

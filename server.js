@@ -1,6 +1,6 @@
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const { WebSocketServer } = require('ws');
-const PORT = process.env.PORT || 3000, DUR = 30, ROUNDS = 1; // ROUNDS = turns each player gets
+const PORT = process.env.PORT || 3000, DUR = 30; // DUR = round length in seconds
 
 function lan() {
   const out = [];
@@ -30,7 +30,6 @@ const pub = r => ({
   players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone }))
 });
 const sendRoom = r => bcast(r, { t: 'room', room: pub(r), left: r.left });
-const cur = r => r.players[r.turn % r.players.length];
 
 function newCode() {
   const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; let s;
@@ -38,21 +37,16 @@ function newCode() {
   return s;
 }
 
-function advance(r) {
-  const n = r.players.length;
-  while (r.turn < n * ROUNDS && r.players[r.turn % n].gone) r.turn++;
-  if (r.turn >= n * ROUNDS) { r.state = 'over'; clearInterval(r.iv); }
-  else r.left = DUR;
-  sendRoom(r);
-}
+function endGame(r) { r.state = 'over'; clearInterval(r.iv); sendRoom(r); }
 
 function startGame(r) {
-  r.state = 'play'; r.turn = 0; r.players.forEach(p => p.score = 0);
+  r.state = 'play'; r.turn = 0; r.left = DUR;
+  r.players.forEach(p => p.score = 0);
   clearInterval(r.iv);
   r.iv = setInterval(() => {
-    if (--r.left <= 0) { r.turn++; advance(r); } else bcast(r, { t: 'tick', left: r.left });
+    if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
   }, 1000);
-  advance(r);
+  sendRoom(r);
 }
 
 function join(ws, r, name) {
@@ -72,7 +66,7 @@ function leave(ws) {
   const live = r.players.filter(q => !q.gone);
   if (!live.length) { clearInterval(r.iv); rooms.delete(r.code); return; }
   if (r.host === p.id) r.host = live[0].id;
-  if (r.state === 'play' && cur(r) === p) { r.turn++; advance(r); } else sendRoom(r);
+  sendRoom(r);
 }
 
 wss.on('connection', ws => {
@@ -96,9 +90,7 @@ wss.on('connection', ws => {
       r.players = r.players.filter(p => !p.gone);
       if (r.players.length < 2) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
       startGame(r);
-    } else if (m.t === 'ball' && r.state === 'play' && cur(r) === ws.player)
-      bcast(r, { t: 'ball', x: +m.x, y: +m.y, a: +m.a, h: +m.h }, ws);
-    else if (m.t === 'score' && r.state === 'play' && cur(r) === ws.player) {
+    } else if (m.t === 'score' && r.state === 'play') {
       ws.player.score++;
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
     } else if (m.t === 'leave') leave(ws);
