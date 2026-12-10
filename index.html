@@ -69,6 +69,8 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
 <script>
 const fmt=t=>t>=60?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):t+'s';
 const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
+const VW=1600,VH=900; // fixed virtual court: same size and physics on every device
+let scale=1,offX=0,offY=0,hp=null,clockOff=0,rttB=[];
 let W,H,G,S,floorY,r,maxDrag,hoop,ball,state='wait',timeLeft=0,scored=false,timer=0,sway=0,msg='',msgT=0,drag=false,st={x:0,y:0},cur={x:0,y:0},T=0,last=performance.now();
 let hoopT=0.4,others={},cdTxt='',cdT=0,acc=0;const H_STEP=1/240;
 let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null;
@@ -80,7 +82,7 @@ const saveSess=()=>{try{sess?sessionStorage.setItem('s',JSON.stringify(sess)):se
 function connect(){
  if(ws&&ws.readyState<2)return;
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
- ws.onopen=()=>{$('rc').style.display='none';if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
+ ws.onopen=()=>{$('rc').style.display='none';for(let i=0;i<5;i++)setTimeout(()=>send({t:'ping',c:Date.now()}),i*120);if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
  ws.onmessage=e=>onMsg(JSON.parse(e.data));
  ws.onclose=()=>{if(sess)$('rc').style.display='block';else{room=null;me=null;show('menu');$('hud').style.display='none';$('err').textContent='Connection lost. Reconnecting...'}setTimeout(connect,1500)}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)connect()});
@@ -88,10 +90,11 @@ function onMsg(m){
  if(m.t==='joined'){me=m.id;sess={code:sess&&sess.code||null,token:m.token};saveSess()}
  else if(m.t==='room'){room=m.room;if(sess){sess.code=m.room.code;saveSess()}if(m.left!=null)timeLeft=m.left;showRoom()}
  else if(m.t==='tick')timeLeft=m.left;
- else if(m.t==='hoop')hoopT=m.y;
+ else if(m.t==='hp')hp=m;
+ else if(m.t==='pong'){const rtt=Date.now()-m.c;rttB.push({rtt,off:m.s+rtt/2-Date.now()});if(rttB.length>8)rttB.shift();clockOff=rttB.reduce((a,b)=>b.rtt<a.rtt?b:a).off}
  else if(m.t==='hit'){const o=others[m.from]; // the other player's screen detected a collision with my ball
   if(state==='fly'&&!(o&&T-(o.lastHit||-9)<0.25)){ball.vx=m.vx*W;ball.vy=m.vy*H;if(o)o.lastHit=T}}
- else if(m.t==='ball'){const o=others[m.id]||(others[m.id]={x:m.x,y:m.y,a:m.a});o.tx=m.x;o.ty=m.y;o.ta=m.a;o.f=m.f;o.vx=m.vx;o.vy=m.vy;o.seen=T;
+ else if(m.t==='ball'){const o=others[m.id]||(others[m.id]={x:m.x,y:m.y,a:m.a,buf:[]});o.buf.push({t:now(),x:m.x,y:m.y,a:m.a,f:m.f,vx:m.vx,vy:m.vy});if(o.buf.length>8)o.buf.shift();o.tx=m.x;o.ty=m.y;o.ta=m.a;o.f=m.f;o.vx=m.vx;o.vy=m.vy;o.seen=T;
   // remember their speed from BEFORE contact, so both sides compute the same bounce
   if(o.pvx===undefined||Math.hypot(m.x*W-ball.x,m.y*H-ball.y)>3*r){o.pf=m.f;o.pvx=m.vx;o.pvy=m.vy}}
  else if(m.t==='cd'){cdTxt=m.n>0?String(m.n):'Start!';cdT=m.n>0?1:0.9}
@@ -109,7 +112,7 @@ function inviteLink(){const local=/^(localhost|127\.)/.test(location.hostname);
  const base=local&&info&&info.ips[0]?'http://'+info.ips[0]+':'+info.port:location.origin;return base+'/?room='+room.code}
 function showRoom(){
  if(room.state==='lobby'){lastTurn=-1;state='wait';$('hud').style.display='none';show('lobby');renderLobby()}
- else if(room.state==='count'){others={};lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
+ else if(room.state==='count'){others={};hp=null;lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
  else if(room.state==='play'){
   show(null);$('hud').style.display='flex';
   if(lastTurn!==0){others={};lastTurn=0;state='idle';drag=false;reset()}
@@ -148,11 +151,19 @@ for(let i=2;i<=8;i++){const o=el('option',i+' players');o.value=i;$('max').appen
 $('max').value=2;
 fetch('/info').then(r=>r.json()).then(j=>info=j).catch(()=>{});
 const qr=new URLSearchParams(location.search).get('room');if(qr){$('code').value=qr.toUpperCase();$('cr').style.display='none';$('mh').textContent='Join the game';$('newroom').style.display='block';$('newroom').onclick=()=>{location.href=location.pathname}}
+setInterval(()=>send({t:'ping',c:Date.now()}),5000);
 show('menu');connect();
 
 /* ---------- game (from the original) ---------- */
-function layout(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0);
- floorY=H*0.86;r=Math.max(16,Math.min(W,H)*0.04);G=H*3.4;S=Math.sqrt(G*(0.7*W+0.9*H));maxDrag=H*0.4;
+const now=()=>performance.now()/1000;
+const sNow=()=>Date.now()+clockOff;
+const hoopFrac=()=>hp?0.4+Math.sin(hp.ph+hp.f*(sNow()-hp.ts)/1000)*hp.amp:0.4;
+const P=e=>({x:(e.clientX-offX)/scale,y:(e.clientY-offY)/scale});
+function layout(){const d=devicePixelRatio||1,iw=innerWidth,ih=innerHeight;cv.width=iw*d;cv.height=ih*d;
+ scale=Math.min(iw/VW,ih/VH);offX=(iw-VW*scale)/2;offY=(ih-VH*scale)/2;
+ x.setTransform(d*scale,0,0,d*scale,d*offX,d*offY);
+ if(hoop)return; // the court itself never changes, only how it is scaled on screen
+ W=VW;H=VH;floorY=H*0.86;r=Math.max(16,Math.min(W,H)*0.04);G=H*3.4;S=Math.sqrt(G*(0.7*W+0.9*H));maxDrag=H*0.4;
  hoop={x:W*0.76,y0:H*0.4,y:H*0.4,R:r*1.55};reset()}
 function reset(){ // ball restarts from a new random spot (never close to the previous one)
  const px=ball?ball.x:-1;let nx;
@@ -167,8 +178,8 @@ function launch(dx,dy){if(dy<25)return null;
 addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('pointerdown',e=>{
  if(state!=='idle'||!isMine())return;
- if(Math.hypot(e.clientX-ball.x,e.clientY-ball.y)<r*2.6){drag=true;st={x:e.clientX,y:e.clientY};cur={...st};cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'}});
-cv.addEventListener('pointermove',e=>{cur={x:e.clientX,y:e.clientY}});
+ const p=P(e);if(Math.hypot(p.x-ball.x,p.y-ball.y)<Math.max(r*2.6,50/scale)){drag=true;st=p;cur={...p};cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'}});
+cv.addEventListener('pointermove',e=>{cur=P(e)});
 function release(){if(!drag)return;drag=false;cv.style.cursor='grab';
  const v=launch(cur.x-st.x,st.y-cur.y);if(v){ball.vx=v.vx;ball.vy=v.vy;state='fly';timer=0;scored=false}}
 cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);
@@ -251,6 +262,7 @@ function draw(){
  const big=Math.max(28,r*1.7);x.textAlign='center';
  if(state==='idle'&&!drag&&isMine()&&shooter().score===0){x.font=Math.max(14,r*0.62)+'px Georgia,serif';x.fillStyle='rgba(255,255,255,.8)';
   x.fillText('Click the ball, drag upward, then release. The hoop moves faster as you score.',W/2,H-18)}
+ if(innerHeight>innerWidth*1.05){x.font='700 40px Georgia,serif';x.fillStyle='#ffd27a';x.fillText('Rotate your phone sideways for a bigger court',W/2,H*0.08)}
  if(cdT>0){x.globalAlpha=Math.min(1,cdT*2);x.fillStyle='#ffd27a';x.font='700 '+big*(cdTxt==='Start!'?2:3)+'px Georgia,serif';x.fillText(cdTxt,W/2,H*0.45);x.globalAlpha=1}
  if(msgT>0){x.globalAlpha=Math.min(1,msgT*2);x.fillStyle='#ffd27a';x.font='700 '+big+'px Georgia,serif';x.fillText(msg,W/2,H*0.22);x.globalAlpha=1}}
 
@@ -258,13 +270,16 @@ function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.1,(n-last)/1000
  const s=shooter();
  if(s){timeLeft=Math.max(0,timeLeft-dt);
   if(isMine()){
-   hoop.y+=(hoopT*H-hoop.y)*(1-Math.exp(-dt*25)); // one shared hoop, moved by the server
+   hoop.y=hoopFrac()*H; // one shared hoop: same smooth motion on every screen
    acc+=dt;while(acc>=H_STEP){step(H_STEP);acc-=H_STEP}
    sendT+=dt;if(sendT>(state==='fly'?0.033:0.1)){sendT=0;send({t:'ball',x:+(ball.x/W).toFixed(4),y:+(ball.y/H).toFixed(4),a:+ball.a.toFixed(2),f:state==='fly'?1:0,vx:+(ball.vx/W).toFixed(3),vy:+(ball.vy/H).toFixed(3)})}
   }else if(tgt){ball.x+=(tgt.x*W-ball.x)*0.5;ball.y+=(tgt.y*H-ball.y)*0.5;ball.a=tgt.a;hoop.y+=(tgt.h*H-hoop.y)*0.5}
-  for(const k in others){const o=others[k];if(o.tx==null)continue;const age=Math.min(0.15,T-o.seen);let px=o.tx,py=o.ty; // predict where their ball is now
-   if(o.f){px+=o.vx*age;py+=o.vy*age+0.5*G*age*age/H}
-   o.x+=(px-o.x)*.6;o.y+=(py-o.y)*.6;o.a=o.ta}
+  for(const k in others){const o=others[k],b=o.buf;if(!b||!b.length)continue;
+   // a flying ball follows an exact parabola, so predict it forward from the last update: no delay, no wobble
+   const p=b[b.length-1],age=Math.min(0.25,now()-p.t);
+   const px=p.x+(p.f?p.vx*age:0),py=p.y+(p.f?p.vy*age+0.5*G*age*age/H:0);
+   if(o.init&&p.f){o.x+=(px-o.x)*.5;o.y+=(py-o.y)*.5}else{o.x=px;o.y=py;o.init=1}
+   o.a=p.a}
   const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=fmt(t);$('tm').className=t<=5?'low':''}}
  sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);cdT=Math.max(0,cdT-dt);draw()}
 addEventListener('resize',layout);layout();requestAnimationFrame(loop);
