@@ -37,18 +37,30 @@ function newCode() {
   return s;
 }
 
-function endGame(r) { r.state = 'over'; clearInterval(r.iv); sendRoom(r); }
+function endGame(r) { r.state = 'over'; clearInterval(r.iv); clearInterval(r.hv); sendRoom(r); }
+
+// one shared basket: the server moves it and every client just follows (height as a fraction of screen height)
+function runHoop(r) {
+  let phase = 0, amp = 0.03;
+  r.hv = setInterval(() => {
+    const top = Math.min(8, Math.max(0, ...r.players.map(p => p.score)));
+    phase += 0.05 * (1.6 + top * 0.25);
+    amp += (Math.min(0.17, 0.03 + top * 0.02) - amp) * 0.1;
+    bcast(r, { t: 'hoop', h: +(0.4 + Math.sin(phase) * amp).toFixed(4) });
+  }, 50);
+}
 
 function beginPlay(r) {
   r.state = 'play'; r.left = r.dur;
   r.iv = setInterval(() => {
     if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
   }, 1000);
+  runHoop(r);
   sendRoom(r);
 }
 
 function startGame(r) {
-  clearInterval(r.iv);
+  clearInterval(r.iv); clearInterval(r.hv);
   r.state = 'count'; r.turn = 0; r.left = r.dur;
   r.players.forEach(p => p.score = 0);
   let n = 3;
@@ -86,7 +98,7 @@ function removeP(r, p) {
   clearTimeout(p.timer); p.ws = null;
   if (r.state === 'lobby') r.players = r.players.filter(q => q !== p); else p.gone = true;
   const live = r.players.filter(q => !q.gone);
-  if (!live.length) { clearInterval(r.iv); rooms.delete(r.code); return; }
+  if (!live.length) { clearInterval(r.iv); clearInterval(r.hv); rooms.delete(r.code); return; }
   if (r.host === p.id) r.host = live[0].id;
   sendRoom(r);
 }
@@ -102,7 +114,7 @@ wss.on('connection', ws => {
     if (m.t === 'ping') return send(ws, { t: 'pong' });
     if (m.t === 'create') {
       leave(ws);
-      const room = { code: newCode(), max: Math.min(8, Math.max(2, m.max | 0)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
+      const room = { code: newCode(), max: Math.min(8, Math.max(1, m.max | 0 || 2)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
       rooms.set(room.code, room);
       join(ws, room, m.name);
     } else if (m.t === 'join') {
@@ -124,10 +136,10 @@ wss.on('connection', ws => {
     else if (m.t === 'start' && r.state === 'lobby' && ws.player.id === r.host && r.players.length >= 2) startGame(r);
     else if (m.t === 'restart' && r.state === 'over' && ws.player.id === r.host) {
       r.players = r.players.filter(p => !p.gone);
-      if (r.players.length < 2) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
+      if (r.players.length < Math.min(2, r.max)) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
       startGame(r);
     } else if (m.t === 'ball' && r.state === 'play') {
-      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a, h: +m.h }, ws);
+      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a }, ws);
     } else if (m.t === 'score' && r.state === 'play') {
       ws.player.score++;
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });

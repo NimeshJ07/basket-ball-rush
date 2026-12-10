@@ -71,7 +71,7 @@ const fmt=t=>t>=60?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):t+'s';
 const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
 let W,H,G,S,floorY,r,maxDrag,hoop,ball,state='wait',timeLeft=0,scored=false,timer=0,sway=0,msg='',msgT=0,drag=false,st={x:0,y:0},cur={x:0,y:0},T=0,last=performance.now();
 let others={},cdTxt='',cdT=0,acc=0,lw=0;const H_STEP=1/240;
-let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null,lastMsg=0;
+let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null,lastMsg=0,hy=null;
 
 /* ---------- network ---------- */
 const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
@@ -91,7 +91,10 @@ function onMsg(m){
  if(m.t==='joined'){me=m.id;sess={code:sess&&sess.code||null,token:m.token};saveSess()}
  else if(m.t==='room'){room=m.room;if(sess){sess.code=m.room.code;saveSess()}if(m.left!=null)timeLeft=m.left;showRoom()}
  else if(m.t==='tick')timeLeft=m.left;
- else if(m.t==='ball'){const o=others[m.id]||(others[m.id]={x:m.x,y:m.y,a:m.a,h:m.h});o.tx=m.x;o.ty=m.y;o.ta=m.a;o.th=m.h;o.seen=T}
+ else if(m.t==='ball'){const o=others[m.id]||(others[m.id]={id:m.id,x:m.x,y:m.y,a:m.a,vx:0,vy:0}),now=performance.now()/1000,dt=now-(o.pt||0);
+  if(o.tx!=null&&dt>0&&dt<0.3){o.vx=o.vx*0.5+(m.x-o.tx)*W/dt*0.5;o.vy=o.vy*0.5+(m.y-o.ty)*H/dt*0.5}else{o.vx=o.vy=0}
+  o.pt=now;o.tx=m.x;o.ty=m.y;o.ta=m.a;o.seen=T}
+ else if(m.t==='hoop')hy=m.h;
  else if(m.t==='cd'){cdTxt=m.n>0?String(m.n):'Start!';cdT=m.n>0?1:0.9}
  else if(m.t==='score'){const p=room&&room.players.find(p=>p.id===m.id);if(p)p.score=m.score;
   renderHud()}
@@ -107,7 +110,7 @@ function inviteLink(){const local=/^(localhost|127\.)/.test(location.hostname);
  const base=local&&info&&info.ips[0]?'http://'+info.ips[0]+':'+info.port:location.origin;return base+'/?room='+room.code}
 function showRoom(){
  if(room.state==='lobby'){lastTurn=-1;state='wait';$('hud').style.display='none';show('lobby');renderLobby()}
- else if(room.state==='count'){others={};lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
+ else if(room.state==='count'){others={};hy=null;hoop.y=hoop.y0;lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
  else if(room.state==='play'){
   show(null);$('hud').style.display='flex';
   if(lastTurn!==0){others={};lastTurn=0;state='idle';drag=false;reset()}
@@ -128,7 +131,7 @@ function renderHud(){
   e.style.color='hsl('+hue(p)+',90%,75%)';c.append(e)})}
 function renderResult(){
  const pl=room.players.filter(p=>!p.gone||true).slice().sort((a,b)=>b.score-a.score),top=pl[0].score,w=pl.filter(p=>p.score===top);
- $('win').textContent=w.length>1?'It is a tie!':w[0].name+' wins!';
+ $('win').textContent=pl.length===1?'Time up! Score: '+pl[0].score:w.length>1?'It is a tie!':w[0].name+' wins!';
  const R=$('rank');R.replaceChildren();
  pl.forEach((p,i)=>{const d=el('div',null);d.className='pl';d.append(el('span',(i+1)+'. '+p.name+(p.id===me?' (you)':'')),el('span',p.score));R.append(d)});
  const host=room.host===me;$('again').style.display=host?'block':'none';$('ostat').textContent=host?'':'Waiting for the host to restart.'}
@@ -142,7 +145,7 @@ $('again').onclick=()=>send({t:'restart'});
 const leaveRoom=()=>{sess=null;saveSess();send({t:'leave'});room=null;me=null;state='wait';$('hud').style.display='none';$('err').textContent='';show('menu')};
 $('lleave').onclick=$('oleave').onclick=leaveRoom;
 $('copy').onclick=()=>{const t=inviteLink();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{}).finally(()=>{$('copy').textContent='Copied!';setTimeout(()=>$('copy').textContent='Copy invite link',1200)})};
-for(let i=2;i<=8;i++){const o=el('option',i+' players');o.value=i;$('max').append(o)}
+for(let i=1;i<=8;i++){const o=el('option',i===1?'1 player (solo)':i+' players');o.value=i;$('max').append(o)}
 $('max').value=2;
 fetch('/info').then(r=>r.json()).then(j=>info=j).catch(()=>{});
 const qr=new URLSearchParams(location.search).get('room');if(qr){$('code').value=qr.toUpperCase();$('cr').style.display='none';$('mh').textContent='Join the game';$('newroom').style.display='block';$('newroom').onclick=()=>{location.href=location.pathname}}
@@ -176,12 +179,19 @@ cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',rel
 function hit(cx,cy,rad,e){const dx=ball.x-cx,dy=ball.y-cy,d=Math.hypot(dx,dy),m=r+rad;
  if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x=cx+nx*m;ball.y=cy+ny*m;const vn=ball.vx*nx+ball.vy*ny;
   if(vn<0){ball.vx-=(1+e)*vn*nx;ball.vy-=(1+e)*vn*ny}}}
+function ballHit(o){ // my ball bounces off another player's ball (equal masses, so each side takes half the impulse)
+ if(!room||o.x==null||T-o.seen>2)return;const p=room.players.find(q=>q.id==o.id);if(!p||p.gone||p.id===me)return;
+ const dx=ball.x-o.x*W,dy=ball.y-o.y*H,d=Math.hypot(dx,dy),m=r*2;
+ if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x+=nx*(m-d);ball.y+=ny*(m-d);
+  const vn=(ball.vx-o.vx)*nx+(ball.vy-o.vy)*ny;
+  if(vn<0){const j=(1+0.8)*vn/2;ball.vx-=j*nx;ball.vy-=j*ny}}}
 function miss(){msg='Miss';msgT=0.45;reset();state='idle'}
 function step(dt){
  if(state!=='fly')return;
  timer+=dt;const py=ball.y;
  ball.vy+=G*dt;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.a+=ball.vx*dt/r;
  hit(hoop.x-hoop.R,hoop.y,3.5,0.5);hit(hoop.x+hoop.R,hoop.y,3.5,0.5);
+ for(const k in others)ballHit(others[k]);
  if(ball.y<r){ball.y=r;ball.vy=Math.abs(ball.vy)*0.3}
  const bx=hoop.x+hoop.R+5,bt=hoop.y-H*0.17,bb=hoop.y+H*0.03;
  if(ball.x+r>bx&&ball.x<bx+14&&ball.y>bt&&ball.y<bb){ball.x=bx-r;ball.vx=-Math.abs(ball.vx)*0.4}
@@ -207,9 +217,7 @@ function drawOthers(){ // other players: faded ball + faded hoop line + name
  for(const id in others){const o=others[id],p=room.players.find(q=>q.id==id);
   if(!p||p.gone||p.id===me||T-o.seen>2)continue;
   const h=hue(p),bx=o.x*W,by=o.y*H;
-  x.save();x.lineCap='round';x.strokeStyle='hsla('+h+',90%,65%,.55)';x.lineWidth=4;
-  x.beginPath();x.moveTo(hoop.x-hoop.R,o.h*H);x.lineTo(hoop.x+hoop.R,o.h*H);x.stroke();
-  x.globalAlpha=.5;drawBall(bx,by,o.a,h);x.globalAlpha=1;
+  x.save();x.globalAlpha=.5;drawBall(bx,by,o.a,h);x.globalAlpha=1;
   x.fillStyle='hsl('+h+',90%,78%)';x.font='700 '+Math.max(11,r*0.5)+'px Georgia,serif';x.textAlign='center';
   x.fillText(p.name,bx,by-r-6);x.restore()}}
 function draw(){
@@ -246,11 +254,11 @@ function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.1,(n-last)/1000
  const s=shooter();
  if(s){timeLeft=Math.max(0,timeLeft-dt);
   if(isMine()){
-   const amp=Math.min(H*0.17,H*0.03+s.score*H*0.02);hoop.y=hoop.y0+Math.sin(T*(1.6+Math.min(s.score,8)*0.25))*amp;
+   if(hy!=null)hoop.y+=(hy*H-hoop.y)*Math.min(1,dt*20);
    acc+=dt;while(acc>=H_STEP){step(H_STEP);acc-=H_STEP}
    sendT+=dt;if(sendT>0.05){sendT=0;send({t:'ball',x:+(ball.x/W).toFixed(3),y:+(ball.y/H).toFixed(3),a:+ball.a.toFixed(2),h:+(hoop.y/H).toFixed(3)})}
   }else if(tgt){ball.x+=(tgt.x*W-ball.x)*0.5;ball.y+=(tgt.y*H-ball.y)*0.5;ball.a=tgt.a;hoop.y+=(tgt.h*H-hoop.y)*0.5}
-  for(const k in others){const o=others[k];if(o.tx==null)continue;o.x+=(o.tx-o.x)*.4;o.y+=(o.ty-o.y)*.4;o.h+=(o.th-o.h)*.4;o.a=o.ta}
+  for(const k in others){const o=others[k];if(o.tx==null)continue;o.x+=(o.tx-o.x)*.4;o.y+=(o.ty-o.y)*.4;o.a=o.ta}
   const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=fmt(t);$('tm').className=t<=5?'low':''}}
  sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);cdT=Math.max(0,cdT-dt);draw()}
 addEventListener('resize',layout);layout();requestAnimationFrame(loop);
