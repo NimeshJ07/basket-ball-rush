@@ -125,6 +125,8 @@ wss.on('connection', ws => {
       r.players = r.players.filter(p => !p.gone);
       if (r.players.length < 2) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
       startGame(r);
+    } else if (m.t === 'ball' && r.state === 'play') {
+      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a, h: +m.h }, ws);
     } else if (m.t === 'score' && r.state === 'play') {
       ws.player.score++;
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
