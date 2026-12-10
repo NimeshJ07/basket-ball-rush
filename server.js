@@ -39,19 +39,21 @@ function newCode() {
 
 function endGame(r) { r.state = 'over'; clearInterval(r.iv); clearInterval(r.hiv); sendRoom(r); }
 
+// One shared hoop: the server only sends its motion parameters (phase, speed, size, time).
+// Every screen computes the exact same smooth position from the synced clock.
+function sendHoop(r) {
+  const now = Date.now(), o = r.hp, live = r.players.filter(p => !p.gone).length || 1;
+  const sc = r.players.reduce((a, p) => a + p.score, 0) / live;
+  r.hp = { ph: o ? o.ph + o.f * (now - o.ts) / 1000 : 0, f: 1.6 + Math.min(sc, 8) * 0.25, amp: Math.min(0.17, 0.03 + sc * 0.02), ts: now };
+  bcast(r, { t: 'hp', ...r.hp });
+}
+
 function beginPlay(r) {
   r.state = 'play'; r.left = r.dur;
   r.iv = setInterval(() => {
     if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
   }, 1000);
-  // one shared hoop for everybody: the server moves it, faster/wider as the average score grows
-  r.ph = 0;
-  r.hiv = setInterval(() => {
-    const live = r.players.filter(p => !p.gone).length || 1;
-    const sc = r.players.reduce((a, p) => a + p.score, 0) / live;
-    r.ph += 0.05 * (1.6 + Math.min(sc, 8) * 0.25);
-    bcast(r, { t: 'hoop', y: +(0.4 + Math.sin(r.ph) * Math.min(0.17, 0.03 + sc * 0.02)).toFixed(4) });
-  }, 50);
+  r.hp = null; sendHoop(r);
   sendRoom(r);
 }
 
@@ -106,6 +108,7 @@ wss.on('connection', ws => {
   ws.on('pong', () => ws.dead = false);
   ws.on('message', raw => {
     let m; try { m = JSON.parse(raw); } catch { return; }
+    if (m.t === 'ping') return send(ws, { t: 'pong', c: m.c, s: Date.now() });
     const r = ws.room;
     if (m.t === 'create') {
       leave(ws);
@@ -141,6 +144,7 @@ wss.on('connection', ws => {
     } else if (m.t === 'score' && r.state === 'play') {
       ws.player.score++;
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
+      sendHoop(r);
     } else if (m.t === 'leave') leave(ws);
   });
   ws.on('close', () => drop(ws));
