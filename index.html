@@ -148,7 +148,10 @@ show('menu');connect();
 function layout(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0);
  floorY=H*0.86;r=Math.max(16,Math.min(W,H)*0.04);G=H*3.4;S=Math.sqrt(G*(0.7*W+0.9*H));maxDrag=H*0.4;
  hoop={x:W*0.76,y0:H*0.4,y:H*0.4,R:r*1.55};reset()}
-function reset(){ball={x:W*0.2,y:floorY-r,vx:0,vy:0,a:0};scored=false;timer=0;if(state==='fly')state='idle'}
+function reset(){ // ball restarts from a new random spot (never close to the previous one)
+ const px=ball?ball.x:-1;let nx;
+ do{nx=W*(0.1+Math.random()*0.38)}while(ball&&Math.abs(nx-px)<W*0.08);
+ ball={x:nx,y:floorY-r,vx:0,vy:0,a:0};scored=false;timer=0;if(state==='fly')state='idle'}
 function launch(dx,dy){if(dy<25)return null;
  const pw=Math.min(1,Math.hypot(dx,dy)/maxDrag),ax=dx+dy*0.9,n=Math.hypot(ax,dy);
  return{vx:S*pw*ax/n,vy:-S*pw*dy/n}}
