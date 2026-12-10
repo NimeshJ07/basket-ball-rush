@@ -37,18 +37,26 @@ function newCode() {
   return s;
 }
 
-function endGame(r) { r.state = 'over'; clearInterval(r.iv); sendRoom(r); }
+function endGame(r) { r.state = 'over'; clearInterval(r.iv); clearInterval(r.hiv); sendRoom(r); }
 
 function beginPlay(r) {
   r.state = 'play'; r.left = r.dur;
   r.iv = setInterval(() => {
     if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
   }, 1000);
+  // one shared hoop for everybody: the server moves it, faster/wider as the average score grows
+  r.ph = 0;
+  r.hiv = setInterval(() => {
+    const live = r.players.filter(p => !p.gone).length || 1;
+    const sc = r.players.reduce((a, p) => a + p.score, 0) / live;
+    r.ph += 0.05 * (1.6 + Math.min(sc, 8) * 0.25);
+    bcast(r, { t: 'hoop', y: +(0.4 + Math.sin(r.ph) * Math.min(0.17, 0.03 + sc * 0.02)).toFixed(4) });
+  }, 50);
   sendRoom(r);
 }
 
 function startGame(r) {
-  clearInterval(r.iv);
+  clearInterval(r.iv); clearInterval(r.hiv);
   r.state = 'count'; r.turn = 0; r.left = r.dur;
   r.players.forEach(p => p.score = 0);
   let n = 3;
@@ -86,7 +94,7 @@ function removeP(r, p) {
   clearTimeout(p.timer); p.ws = null;
   if (r.state === 'lobby') r.players = r.players.filter(q => q !== p); else p.gone = true;
   const live = r.players.filter(q => !q.gone);
-  if (!live.length) { clearInterval(r.iv); rooms.delete(r.code); return; }
+  if (!live.length) { clearInterval(r.iv); clearInterval(r.hiv); rooms.delete(r.code); return; }
   if (r.host === p.id) r.host = live[0].id;
   sendRoom(r);
 }
@@ -125,8 +133,11 @@ wss.on('connection', ws => {
       r.players = r.players.filter(p => !p.gone);
       if (r.players.length < 2) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
       startGame(r);
+    } else if (m.t === 'hit' && r.state === 'play') {
+      const q = r.players.find(p => p.id === m.to);
+      if (q) send(q.ws, { t: 'hit', from: ws.player.id, vx: +m.vx, vy: +m.vy });
     } else if (m.t === 'ball' && r.state === 'play') {
-      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a, h: +m.h }, ws);
+      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a, f: +m.f, vx: +m.vx, vy: +m.vy }, ws);
     } else if (m.t === 'score' && r.state === 'play') {
       ws.player.score++;
       bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
