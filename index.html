@@ -40,8 +40,9 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
   <input id="name" placeholder="Your name" maxlength="12">
   <div id="cr">
   <select id="max" aria-label="Players"></select>
-  <select id="mode" aria-label="Game mode"><option value="classic">Classic Mode</option><option value="power">Power Ball Mode</option></select>
+  <select id="mode" aria-label="Game mode"><option value="classic">Classic Mode</option><option value="power">Power Ball Mode</option><option value="ghost">Ghost Mode</option></select>
   <div id="modehelp" class="sm" hidden>Power-ups fall from the top. Hit them with your basketball to collect; clicking or tapping them does nothing. First to hit wins it.<br>Fire: +2 per basket, 10s. Boost: stronger, higher shots, 7s. Rare Golden: +5 per basket, 10s; no points on pickup. Shield: collision protection, 8s. Golden takes priority over Fire; points do not stack.</div>
+  <div id="ghosthelp" class="sm" hidden>Ghost Mode: basketballs pass through other players' balls. Rim and backboard collisions stay on. No power-ups; each basket scores 1 point.</div>
   <div class="sm" style="margin:0 0 6px;text-align:left">Game time: minutes and seconds</div>
   <div class="row"><input id="dm" type="number" min="0" max="60" value="0" placeholder="Minutes"><input id="ds" type="number" min="0" max="59" value="30" placeholder="Seconds"></div>
   <button id="create">Create room</button>
@@ -84,7 +85,7 @@ const hasPower=(type,p=shooter())=>powerMode()&&PowerBall.active(p,type,powerNow
 function updatePowerHud(){
  const p=shooter(),now=powerNow();
  const effects=powerMode()&&p?Object.entries(p.effects||{}).filter(([,end])=>end>now).map(([type,end])=>PowerBall.types[type].name+': '+Math.ceil((end-now)/1000)+'s'):[];
- const text=powerMode()?'POWER BALL | '+(effects.join(' | ')||'Hit falling power-ups with your basketball') : '';
+ const text=powerMode()?'POWER BALL | '+(effects.join(' | ')||'Hit falling power-ups with your basketball') : room&&room.mode==='ghost'?'GHOST MODE | Basketballs pass through each other':'';
  if(text!==powerHud){powerHud=text;$('powerstatus').textContent=text}
 }
 function collectPickup(pickup){
@@ -152,7 +153,7 @@ function renderLobby(){
   const dot=el('span',null);dot.className='dot';dot.style.background='hsl('+hue(p)+',80%,60%)';n.prepend(dot);
   d.append(n,el('span',p.id===room.host?'host':''));L.append(d)});
  const left=room.max-room.players.length,host=room.host===me;
- $('lstat').textContent=(powerMode()?'Power Ball Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.'+(powerMode()?' Hit falling power-ups with your basketball. They cannot be clicked or tapped.':'');
+ $('lstat').textContent=(powerMode()?'Power Ball Mode':room.mode==='ghost'?'Ghost Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.'+(powerMode()?' Hit falling power-ups with your basketball. They cannot be clicked or tapped.':room.mode==='ghost'?' Basketballs pass through each other; rim and backboard collisions stay on.':'');
  $('start').style.display=host&&room.players.length>=2?'block':'none'}
 function renderHud(){
  const c=$('chips');c.replaceChildren();const s=shooter();
@@ -168,7 +169,7 @@ const name=()=>$('name').value.trim()||'Player';
 $('create').onclick=()=>{$('err').textContent='';const d=(+$('dm').value||0)*60+(+$('ds').value||0);
  if(d<5||d>3600){$('err').textContent='Game time must be between 5 seconds and 60 minutes';return}
    send({t:'create',name:name(),max:+$('max').value,dur:d,mode:$('mode').value})};
- $('mode').onchange=()=>{$('modehelp').hidden=$('mode').value!=='power'};
+ $('mode').onchange=()=>{$('modehelp').hidden=$('mode').value!=='power';$('ghosthelp').hidden=$('mode').value!=='ghost'};
  $('join').onclick=()=>{$('err').textContent='';send({t:'join',name:name(),code:$('code').value})};
  $('start').onclick=()=>send({t:'start'});
 $('again').onclick=()=>send({t:'restart'});
@@ -211,7 +212,7 @@ function hit(cx,cy,rad,e){const dx=ball.x-cx,dy=ball.y-cy,d=Math.hypot(dx,dy),m=
  if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x=cx+nx*m;ball.y=cy+ny*m;const vn=ball.vx*nx+ball.vy*ny;
   if(vn<0){ball.vx-=(1+e)*vn*nx;ball.vy-=(1+e)*vn*ny}}}
 function ballHit(o){ // my ball bounces off another player's ball (equal masses, so each side takes half the impulse)
- if(!room||o.x==null||T-o.seen>2)return;const p=room.players.find(q=>q.id==o.id);if(!p||p.gone||p.id===me||hasPower('shield')||hasPower('shield',p))return;
+ if(!room||room.mode==='ghost'||o.x==null||T-o.seen>2)return;const p=room.players.find(q=>q.id==o.id);if(!p||p.gone||p.id===me||hasPower('shield')||hasPower('shield',p))return;
  const dx=ball.x-o.x*W,dy=ball.y-o.y*H,d=Math.hypot(dx,dy),m=r*2;
  if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x+=nx*(m-d);ball.y+=ny*(m-d);
   const vn=(ball.vx-o.vx)*nx+(ball.vy-o.vy)*ny;

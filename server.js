@@ -123,7 +123,7 @@ wss.on('connection', ws => {
     const r = ws.room;
     if (m.t === 'ping') return send(ws, { t: 'pong' });
     if (m.t === 'create') {
-      if (m.mode != null && !['classic', 'power'].includes(m.mode)) return send(ws, { t: 'err', msg: 'Unknown game mode' });
+      if (m.mode != null && !['classic', 'power', 'ghost'].includes(m.mode)) return send(ws, { t: 'err', msg: 'Unknown game mode' });
       leave(ws);
       const room = { code: newCode(), mode: m.mode || 'classic', power: null, max: Math.min(8, Math.max(1, m.max | 0 || 2)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
       rooms.set(room.code, room);

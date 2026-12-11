@@ -2,7 +2,11 @@
 
 Run `npm start`, then open the displayed address on each device. The host chooses the player count, round length, and mode. Classic Mode remains the default.
 
-Both modes feature an indoor arena with overhead lights, crowd silhouettes, teal-and-amber trim, and a wooden court. Background artwork is generated locally, cached for smooth rendering, and rebuilt on canvas resize; no image downloads are needed. Court physics and hoop positions are unchanged.
+All modes feature an indoor arena with overhead lights, crowd silhouettes, teal-and-amber trim, and a wooden court. Background artwork is generated locally, cached for smooth rendering, and rebuilt on canvas resize; no image downloads are needed.
+
+## Ghost Mode
+
+Select **Ghost Mode** when creating a room. Basketballs pass through other players' basketballs without bouncing or blocking each other. Rim, backboard, ceiling, and floor interactions stay unchanged. There are no power-ups, and each basket scores 1 point. The mode applies to everyone in the room and persists on reconnect and replay. Classic and Power Ball collision rules are unchanged.
 
 ## Power Ball Mode
 
