@@ -41,7 +41,7 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
   <div id="cr">
   <select id="max" aria-label="Players"></select>
   <select id="mode" aria-label="Game mode"><option value="classic">Classic Mode</option><option value="power">Power Ball Mode</option></select>
-  <div id="modehelp" class="sm" hidden>Tap a power ball before shooting, or hit it with your ball. First to collect wins it.<br>Fire: 3x points, 10s. Boost: stronger, higher shots, 7s. Freeze: next basket slows rivals 40% for 5s. Rare Golden: +10 instantly. Shield: collision and freeze protection, 8s. Magnet: attracts nearby power balls and loose rebounds, 8s.</div>
+  <div id="modehelp" class="sm" hidden>Tap a power ball before shooting, or hit it with your ball. First to collect wins it.<br>Fire: +2 per basket, 10s. Boost: stronger, higher shots, 7s. Rare Golden: +5 per basket, 10s; no points on pickup. Shield: collision protection, 8s. Golden takes priority over Fire; points do not stack.</div>
   <div class="sm" style="margin:0 0 6px;text-align:left">Game time: minutes and seconds</div>
   <div class="row"><input id="dm" type="number" min="0" max="60" value="0" placeholder="Minutes"><input id="ds" type="number" min="0" max="59" value="30" placeholder="Seconds"></div>
   <button id="create">Create room</button>
@@ -81,10 +81,10 @@ let clockOffset=0,shotId=0,pendingPickups=new Map(),trail=[],powerHud='';
 const powerNow=()=>Date.now()+clockOffset;
 const powerMode=()=>room&&room.mode==='power';
 const hasPower=(type,p=shooter())=>powerMode()&&PowerBall.active(p,type,powerNow());
-const ballType=p=>['fire','freeze','boost','shield','magnet'].find(type=>hasPower(type,p));
+const ballType=p=>['golden','fire','boost','shield'].find(type=>hasPower(type,p));
 function updatePowerHud(){
  const p=shooter(),now=powerNow();
- const effects=powerMode()&&p?Object.entries(p.effects||{}).filter(([,end])=>end>now).map(([type,end])=>(type==='slow'?'Frozen: -40% speed':PowerBall.types[type].name)+': '+Math.ceil((end-now)/1000)+'s'):[];
+ const effects=powerMode()&&p?Object.entries(p.effects||{}).filter(([,end])=>end>now).map(([type,end])=>PowerBall.types[type].name+': '+Math.ceil((end-now)/1000)+'s'):[];
  const text=powerMode()?'POWER BALL | '+(effects.join(' | ')||'Tap a power ball or hit one to collect') : '';
  if(text!==powerHud){powerHud=text;$('powerstatus').textContent=text}
 }
@@ -224,9 +224,7 @@ function ballHit(o){ // my ball bounces off another player's ball (equal masses,
 function miss(){msg='Miss';msgT=0.45;reset();state='idle'}
 function step(dt){
  if(state!=='fly')return;
- if(hasPower('slow'))dt*=0.6;
  timer+=dt;const py=ball.y;
- if(hasPower('magnet')&&!scored&&ball.vy>0&&ball.y>H*0.65&&Math.abs(ball.x-ball.home)<W*0.3)ball.vx+=(ball.home-ball.x)*3*dt;
  ball.vy+=G*dt;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.a+=ball.vx*dt/r;
  hit(hoop.x-hoop.R,hoop.y,3.5,0.5);hit(hoop.x+hoop.R,hoop.y,3.5,0.5);
  for(const k in others)ballHit(others[k]);
@@ -257,16 +255,14 @@ function drawBall(px,py,a,h){
    for(let i=0;i<5;i++){const a=i*Math.PI*2/5+T*2,reach=size*(1.65+Math.sin(T*14+i)*0.2);x.beginPath();x.moveTo(Math.cos(a-0.3)*size,Math.sin(a-0.3)*size);x.lineTo(Math.cos(a)*reach,Math.sin(a)*reach);x.lineTo(Math.cos(a+0.3)*size,Math.sin(a+0.3)*size);x.fill()}
   }else{
    x.beginPath();x.arc(0,0,size*(1.25+Math.sin(T*5)*0.06),0,Math.PI*2);x.stroke();
-   if(type==='magnet'){x.beginPath();x.arc(0,0,size*1.6,T*2,T*2+Math.PI*1.5);x.stroke()}
   }
   x.restore();
  }
  function drawPowerBall(px,py,a,p){
-  const type=ballType(p),colors={fire:18,boost:50,freeze:195,shield:225,magnet:280};
+  const type=ballType(p),colors={golden:45,fire:18,boost:50,shield:225};
   if(type)drawAura(px,py,type,r);
   drawBall(px,py,a,type?colors[type]:hue(p));
   if(hasPower('shield',p)&&type!=='shield')drawAura(px,py,'shield',r*1.15);
-  if(hasPower('slow',p)){x.save();x.strokeStyle='#85deff';x.lineWidth=3;x.beginPath();x.arc(px,py,r*1.1,0,7);x.stroke();x.restore()}
   if(type){x.save();x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='bold '+r*0.7+'px Georgia';x.fillText(PowerBall.types[type].mark,px,py);x.restore()}
  }
  function drawPickupIcon(type){
@@ -277,21 +273,12 @@ function drawBall(px,py,a,h){
     x.quadraticCurveTo(-6,-1,-3,-4);x.quadraticCurveTo(-3,1,0,-8);x.fill();break;
    case 'boost':
     x.moveTo(1,-8);x.lineTo(-6,1);x.lineTo(-1,1);x.lineTo(-2,8);x.lineTo(6,-2);x.lineTo(1,-2);x.closePath();x.fill();break;
-   case 'freeze':
-    for(let i=0;i<6;i++){
-     x.save();x.rotate(i*Math.PI/3);x.moveTo(0,0);x.lineTo(0,-8);x.moveTo(-3,-5);x.lineTo(0,-3);x.lineTo(3,-5);x.restore();
-    }
-    x.stroke();break;
    case 'golden':
     x.moveTo(0,-8);x.lineTo(7,-2);x.lineTo(0,8);x.lineTo(-7,-2);x.closePath();x.stroke();
     x.moveTo(-7,-2);x.lineTo(7,-2);x.moveTo(0,-8);x.lineTo(-2,-2);x.lineTo(0,8);x.lineTo(2,-2);x.lineTo(0,-8);x.stroke();break;
    case 'shield':
     x.moveTo(0,-8);x.lineTo(7,-5);x.lineTo(6,2);x.quadraticCurveTo(5,6,0,8);
     x.quadraticCurveTo(-5,6,-6,2);x.lineTo(-7,-5);x.closePath();x.stroke();break;
-   case 'magnet':
-    x.moveTo(-6,-7);x.lineTo(-6,1);x.bezierCurveTo(-6,9,6,9,6,1);x.lineTo(6,-7);
-    x.lineTo(2,-7);x.lineTo(2,1);x.quadraticCurveTo(2,4,0,4);x.quadraticCurveTo(-2,4,-2,1);x.lineTo(-2,-7);x.closePath();x.stroke();
-    x.moveTo(-6,-3);x.lineTo(-2,-3);x.moveTo(2,-3);x.lineTo(6,-3);x.stroke();break;
   }
  }
  function drawPickups(){
@@ -340,7 +327,7 @@ function draw(){
  if(drag){const v=launch(cur.x-st.x,st.y-cur.y);
   x.strokeStyle='rgba(255,255,255,.35)';x.lineWidth=2;x.beginPath();x.moveTo(st.x,st.y);x.lineTo(cur.x,cur.y);x.stroke();
   if(v){let px=ball.x,py=ball.y,vx=v.vx,vy=v.vy;x.fillStyle='rgba(255,255,255,.75)';
-   for(let i=0;i<9;i++){for(let k=0;k<7;k++){const dt=(hasPower('slow')?0.6:1)/240;vy+=G*dt;px+=vx*dt;py+=vy*dt}x.beginPath();x.arc(px,py,Math.max(2,4-i*0.2),0,7);x.fill()}}}
+   for(let i=0;i<9;i++){for(let k=0;k<7;k++){vy+=G/240;px+=vx/240;py+=vy/240}x.beginPath();x.arc(px,py,Math.max(2,4-i*0.2),0,7);x.fill()}}}
  const big=Math.max(28,r*1.7);x.textAlign='center';
  if(state==='idle'&&!drag&&isMine()&&shooter().score===0){x.font=Math.max(14,r*0.62)+'px Georgia,serif';x.fillStyle='rgba(255,255,255,.8)';
   x.fillText('Click the ball, drag upward, then release. The hoop moves faster as you score.',W/2,H-18)}

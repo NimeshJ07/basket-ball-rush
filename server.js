@@ -62,7 +62,7 @@ function beginPlay(r) {
     if (--r.left <= 0) endGame(r);
     else {
       bcast(r, { t: 'tick', left: r.left });
-      if (r.power) { PowerBall.update(r.power, Date.now(), Math.random, r.players); sendPower(r); }
+      if (r.power) { PowerBall.update(r.power, Date.now()); sendPower(r); }
     }
   }, 1000);
   runHoop(r);
@@ -172,7 +172,7 @@ wss.on('connection', ws => {
         if (!p.shot || p.shot.id !== m.shot || p.shot.scored) return send(ws, { t: 'notice', msg: 'This shot has already ended' });
         p.shot.scored = true;
       }
-      const points = r.power ? PowerBall.score(p, r.players, Date.now()) : (p.score++, 1);
+      const points = r.power ? PowerBall.score(p, Date.now()) : (p.score++, 1);
       bcast(r, { t: 'score', id: p.id, score: p.score, points });
       if (r.power) sendPower(r);
     } else if (m.t === 'leave') leave(ws);
