@@ -2,6 +2,8 @@
 
 Run `npm start`, then open the displayed address on each device. The host chooses the player count, round length, and mode. Classic Mode remains the default.
 
+Both modes feature an indoor arena with overhead lights, crowd silhouettes, teal-and-amber trim, and a wooden court. Background artwork is generated locally, cached for smooth rendering, and rebuilt on canvas resize; no image downloads are needed. Court physics and hoop positions are unchanged.
+
 ## Power Ball Mode
 
 Select **Power Ball Mode** before creating a room. Everyone in the room uses the same mode, including on replay and reconnect.
