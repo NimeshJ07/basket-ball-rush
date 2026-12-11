@@ -6,7 +6,7 @@ Run `npm start`, then open the displayed address on each device. The host choose
 
 Select **Power Ball Mode** before creating a room. Everyone in the room uses the same mode, including on replay and reconnect.
 
-Two power balls appear when play starts. Another appears every 3 seconds, up to 3 on court. Each pickup disappears after 10 seconds. Tap one while your basketball is idle, or hit it with a shot. The server awards a contested pickup to the first successful collector. Colors, letter labels, countdowns, and the status bar identify each ability.
+Two power balls appear when play starts. Another appears every 3 seconds, up to 3 on court. Each pickup disappears after 10 seconds. Tap one while your basketball is idle, or hit it with a shot. The server awards a contested pickup to the first successful collector. Court pickups use compact 30px icons (flame, lightning, snowflake, gem, shield, and magnet) with a shrinking expiry ring instead of large badges and text labels. Tap targets remain generous. Active ability names and countdowns remain in the status bar; powered basketballs retain their letter labels and effects.
 
 | Ball | Spawn chance | Ability |
 | --- | --- | --- |
