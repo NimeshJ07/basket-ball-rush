@@ -8,7 +8,7 @@ Both modes feature an indoor arena with overhead lights, crowd silhouettes, teal
 
 Select **Power Ball Mode** before creating a room. Everyone in the room uses the same mode, including on replay and reconnect.
 
-Two power balls appear when play starts. Another appears every 3 seconds, up to 3 on court. Each pickup disappears after 10 seconds. Tap one while your basketball is idle, or hit it with a shot. The server awards a contested pickup to the first successful collector. Court pickups use compact 30px icons (flame, lightning, gem, and shield) with a shrinking expiry ring instead of large badges and text labels. Tap targets remain generous. Active ability names and countdowns remain in the status bar; powered basketballs retain their labels and effects.
+Two power-ups drop from above the screen when play starts. Another drops every 3 seconds, up to 3 on court. They fall smoothly toward the floor and disappear after 10 seconds. Collect one only by hitting it with your basketball during a shot; clicking or tapping a pickup cannot collect it. The server checks the shot state and collision at the pickup's current falling position, awarding a contested pickup to the first successful collector. Pickups use compact 30px icons (flame, lightning, gem, and shield) with a shrinking expiry ring. Your basketball keeps its original appearance with no letters or numbers; auras and Fire trails appear only after collecting the corresponding power and disappear when it expires. Active ability names and countdowns remain in the status bar.
 
 | Ball | Spawn chance | Ability |
 | --- | --- | --- |
@@ -22,4 +22,4 @@ This game has no walking, jumping, or tackling avatars: Boost affects basketball
 ## Validation
 
 - `npm run build`: checks server and shared-rule JavaScript syntax.
-- `npm test`: tests all four spawn weights, expiry boundaries, basket-only Golden/Fire scoring, nonstacking bonuses, pickup ownership, compact browser rendering, Boost physics, and server message handling for duplicate scores, reconnects, replays, and Classic behavior. Tests use Node's built-in runner with simulated server/browser environments; no extra packages are required.
+- `npm test`: tests synchronized falling positions, desktop/mobile collision geometry, rejection of taps and idle/distant collection, contested pickups, score deduplication, basket-only Golden/Fire points, compact rendering, effect expiry, and label-free basketballs. Tests use Node's built-in runner with simulated server/browser environments; no extra packages are required.

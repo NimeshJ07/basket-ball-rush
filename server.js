@@ -162,8 +162,9 @@ wss.on('connection', ws => {
     } else if (m.t === 'collect' && r.state === 'play' && r.power) {
       const p = ws.player, pickup = r.power.pickups.find(q => q.id === m.id), now = Date.now();
       if (!pickup || pickup.expires <= now) return send(ws, { t: 'notice', msg: 'That power ball is no longer available' });
-      const near = p.position && Math.abs(p.position.x - pickup.x) < 0.075 && Math.abs(p.position.y - pickup.y) < 0.075;
-      if ((m.source !== 'tap' || p.flying) && !near) return send(ws, { t: 'notice', msg: 'Hit a power ball, or tap one before shooting' });
+      if (![m.w, m.h].every(n => Number.isFinite(n) && n > 0 && n <= 16384)) return send(ws, { t: 'notice', msg: 'Invalid court dimensions' });
+      const near = p.position && PowerBall.touches(pickup, p.position, m.w, m.h, now);
+      if (m.source !== 'hit' || !p.flying || !near) return send(ws, { t: 'notice', msg: 'Hit a falling power-up with your basketball to collect it' });
       const type = PowerBall.collect(r.power, p, m.id, now);
       if (type) { sendPower(r); bcast(r, { t: 'pickup', id: p.id, type }); }
     } else if (m.t === 'score' && r.state === 'play') {

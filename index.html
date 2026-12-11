@@ -41,7 +41,7 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
   <div id="cr">
   <select id="max" aria-label="Players"></select>
   <select id="mode" aria-label="Game mode"><option value="classic">Classic Mode</option><option value="power">Power Ball Mode</option></select>
-  <div id="modehelp" class="sm" hidden>Tap a power ball before shooting, or hit it with your ball. First to collect wins it.<br>Fire: +2 per basket, 10s. Boost: stronger, higher shots, 7s. Rare Golden: +5 per basket, 10s; no points on pickup. Shield: collision protection, 8s. Golden takes priority over Fire; points do not stack.</div>
+  <div id="modehelp" class="sm" hidden>Power-ups fall from the top. Hit them with your basketball to collect; clicking or tapping them does nothing. First to hit wins it.<br>Fire: +2 per basket, 10s. Boost: stronger, higher shots, 7s. Rare Golden: +5 per basket, 10s; no points on pickup. Shield: collision protection, 8s. Golden takes priority over Fire; points do not stack.</div>
   <div class="sm" style="margin:0 0 6px;text-align:left">Game time: minutes and seconds</div>
   <div class="row"><input id="dm" type="number" min="0" max="60" value="0" placeholder="Minutes"><input id="ds" type="number" min="0" max="59" value="30" placeholder="Seconds"></div>
   <button id="create">Create room</button>
@@ -81,18 +81,17 @@ let clockOffset=0,shotId=0,pendingPickups=new Map(),trail=[],powerHud='';
 const powerNow=()=>Date.now()+clockOffset;
 const powerMode=()=>room&&room.mode==='power';
 const hasPower=(type,p=shooter())=>powerMode()&&PowerBall.active(p,type,powerNow());
-const ballType=p=>['golden','fire','boost','shield'].find(type=>hasPower(type,p));
 function updatePowerHud(){
  const p=shooter(),now=powerNow();
  const effects=powerMode()&&p?Object.entries(p.effects||{}).filter(([,end])=>end>now).map(([type,end])=>PowerBall.types[type].name+': '+Math.ceil((end-now)/1000)+'s'):[];
- const text=powerMode()?'POWER BALL | '+(effects.join(' | ')||'Tap a power ball or hit one to collect') : '';
+ const text=powerMode()?'POWER BALL | '+(effects.join(' | ')||'Hit falling power-ups with your basketball') : '';
  if(text!==powerHud){powerHud=text;$('powerstatus').textContent=text}
 }
-function collectPickup(pickup,source){
+function collectPickup(pickup){
  if((pendingPickups.get(pickup.id)||0)>performance.now())return;
  pendingPickups.set(pickup.id,performance.now()+1200);
  send({t:'ball',x:ball.x/W,y:ball.y/H,a:ball.a});
- send({t:'collect',id:pickup.id,source});
+ send({t:'collect',id:pickup.id,source:'hit',w:W,h:H});
 }
 
 /* ---------- network ---------- */
@@ -153,7 +152,7 @@ function renderLobby(){
   const dot=el('span',null);dot.className='dot';dot.style.background='hsl('+hue(p)+',80%,60%)';n.prepend(dot);
   d.append(n,el('span',p.id===room.host?'host':''));L.append(d)});
  const left=room.max-room.players.length,host=room.host===me;
- $('lstat').textContent=(powerMode()?'Power Ball Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.'+(powerMode()?' Tap a power ball before shooting, or hit one. First to collect wins it.':'');
+ $('lstat').textContent=(powerMode()?'Power Ball Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.'+(powerMode()?' Hit falling power-ups with your basketball. They cannot be clicked or tapped.':'');
  $('start').style.display=host&&room.players.length>=2?'block':'none'}
 function renderHud(){
  const c=$('chips');c.replaceChildren();const s=shooter();
@@ -202,10 +201,6 @@ function launch(dx,dy){if(dy<25)return null;
 addEventListener('contextmenu',e=>e.preventDefault());
 cv.addEventListener('pointerdown',e=>{
  if(state!=='idle'||!isMine())return;
- if(powerMode()){
-  const pickup=room.power?.pickups.find(p=>p.expires>powerNow()&&Math.hypot(e.clientX-p.x*W,e.clientY-p.y*H)<r*1.3);
-  if(pickup){collectPickup(pickup,'tap');return}
- }
  if(Math.hypot(e.clientX-ball.x,e.clientY-ball.y)<r*2.6){drag=true;st={x:e.clientX,y:e.clientY};cur={...st};cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'}});
 cv.addEventListener('pointermove',e=>{cur={x:e.clientX,y:e.clientY}});
 function release(){if(!drag)return;drag=false;cv.style.cursor='grab';
@@ -226,6 +221,12 @@ function step(dt){
  if(state!=='fly')return;
  timer+=dt;const py=ball.y;
  ball.vy+=G*dt;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.a+=ball.vx*dt/r;
+ if(powerMode()){
+  const now=powerNow(),position={x:ball.x/W,y:ball.y/H};
+  for(const pickup of room.power?.pickups||[]){
+   if(PowerBall.touches(pickup,position,W,H,now))collectPickup(pickup);
+  }
+ }
  hit(hoop.x-hoop.R,hoop.y,3.5,0.5);hit(hoop.x+hoop.R,hoop.y,3.5,0.5);
  for(const k in others)ballHit(others[k]);
  if(ball.y<r){ball.y=r;ball.vy=Math.abs(ball.vy)*0.3}
@@ -253,17 +254,25 @@ function drawBall(px,py,a,h){
   x.shadowColor=def.color;x.shadowBlur=14;
   if(type==='fire'){
    for(let i=0;i<5;i++){const a=i*Math.PI*2/5+T*2,reach=size*(1.65+Math.sin(T*14+i)*0.2);x.beginPath();x.moveTo(Math.cos(a-0.3)*size,Math.sin(a-0.3)*size);x.lineTo(Math.cos(a)*reach,Math.sin(a)*reach);x.lineTo(Math.cos(a+0.3)*size,Math.sin(a+0.3)*size);x.fill()}
+  }else if(type==='boost'){
+   for(let i=0;i<3;i++){
+    const a=T*3+i*Math.PI*2/3;x.save();x.rotate(a);x.beginPath();x.moveTo(size*1.1,-size*0.4);x.lineTo(size*1.45,-size*0.1);x.lineTo(size*1.2,size*0.1);x.lineTo(size*1.5,size*0.4);x.stroke();x.restore();
+   }
+  }else if(type==='golden'){
+   for(let i=0;i<5;i++){
+    const a=T*1.5+i*Math.PI*2/5,px=Math.cos(a)*size*1.35,py=Math.sin(a)*size*1.35,spark=size*0.12;
+    x.beginPath();x.moveTo(px-spark,py);x.lineTo(px+spark,py);x.moveTo(px,py-spark);x.lineTo(px,py+spark);x.stroke();
+   }
   }else{
    x.beginPath();x.arc(0,0,size*(1.25+Math.sin(T*5)*0.06),0,Math.PI*2);x.stroke();
   }
   x.restore();
  }
  function drawPowerBall(px,py,a,p){
-  const type=ballType(p),colors={golden:45,fire:18,boost:50,shield:225};
-  if(type)drawAura(px,py,type,r);
-  drawBall(px,py,a,type?colors[type]:hue(p));
-  if(hasPower('shield',p)&&type!=='shield')drawAura(px,py,'shield',r*1.15);
-  if(type){x.save();x.fillStyle='#fff';x.textAlign='center';x.textBaseline='middle';x.font='bold '+r*0.7+'px Georgia';x.fillText(PowerBall.types[type].mark,px,py);x.restore()}
+  for(const type of Object.keys(PowerBall.types)){
+   if(hasPower(type,p))drawAura(px,py,type,r*(type==='shield'?1.15:1));
+  }
+  drawBall(px,py,a,hue(p));
  }
  function drawPickupIcon(type){
   x.beginPath();
@@ -287,7 +296,7 @@ function drawBall(px,py,a,h){
   for(const p of room.power?.pickups||[]){
    if(p.expires<=now)continue;
    const def=PowerBall.types[p.type];
-   x.save();x.translate(p.x*W,p.y*H);x.globalAlpha=Math.min(1,(p.expires-now)/1000);
+   x.save();x.translate(p.x*W,PowerBall.pickupY(p,now)*H);x.globalAlpha=Math.min(1,(p.expires-now)/1000);
    x.fillStyle='#16213a';x.beginPath();x.arc(0,0,12,0,Math.PI*2);x.fill();
    x.strokeStyle=def.color;x.fillStyle=def.color;x.lineWidth=1.5;x.lineJoin='round';x.lineCap='round';
    x.beginPath();x.arc(0,0,14,-Math.PI/2,-Math.PI/2+Math.PI*2*Math.min(1,(p.expires-now)/10000));x.stroke();
@@ -389,9 +398,6 @@ function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.1,(n-last)/1000
    if(hy!=null)hoop.y+=(hy*H-hoop.y)*Math.min(1,dt*20);
    acc+=dt;while(acc>=H_STEP){step(H_STEP);acc-=H_STEP}
    if(powerMode()){
-    for(const pickup of room.power?.pickups||[]){
-     if(pickup.expires>powerNow()&&Math.hypot((ball.x/W-pickup.x)*W,(ball.y/H-pickup.y)*H)<r*1.8)collectPickup(pickup,'hit');
-    }
     if(state==='fly'&&hasPower('fire')){trail.push({x:ball.x,y:ball.y});if(trail.length>16)trail.shift()}else trail=[];
    }
    updatePowerHud();
