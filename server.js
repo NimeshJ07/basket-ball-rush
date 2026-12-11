@@ -1,5 +1,6 @@
 const http = require('http'), fs = require('fs'), os = require('os'), path = require('path');
 const { WebSocketServer } = require('ws');
+const PowerBall = require('./power');
 const PORT = process.env.PORT || 3000, DUR = 30; // DUR = round length in seconds
 
 function lan() {
@@ -14,9 +15,10 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     return res.end(JSON.stringify({ ips: lan(), port: PORT }));
   }
-  fs.readFile(path.join(__dirname, 'index.html'), (e, d) => {
-    if (e) { res.writeHead(500); return res.end('index.html missing'); }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  const script = req.url.split('?')[0] === '/power.js';
+  fs.readFile(path.join(__dirname, script ? 'power.js' : 'index.html'), (e, d) => {
+    if (e) { res.writeHead(500); return res.end(script ? 'power.js missing' : 'index.html missing'); }
+    res.writeHead(200, { 'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8' });
     res.end(d);
   });
 });
@@ -27,9 +29,12 @@ const send = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const bcast = (r, m, except) => r.players.forEach(p => p.ws !== except && send(p.ws, m));
 const pub = r => ({
   code: r.code, max: r.max, dur: r.dur, state: r.state, turn: r.turn, host: r.host,
-  players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone }))
+  mode: r.mode, power: r.power, now: Date.now(),
+  players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone, effects: p.effects, lastShot: p.lastShot }))
 });
 const sendRoom = r => bcast(r, { t: 'room', room: pub(r), left: r.left });
+const sendPower = r => bcast(r, { t: 'power', power: r.power, now: Date.now(),
+  players: r.players.map(p => ({ id: p.id, score: p.score, effects: p.effects })) });
 
 function newCode() {
   const c = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; let s;
@@ -52,8 +57,13 @@ function runHoop(r) {
 
 function beginPlay(r) {
   r.state = 'play'; r.left = r.dur;
+  r.power = r.mode === 'power' ? PowerBall.create(Date.now()) : null;
   r.iv = setInterval(() => {
-    if (--r.left <= 0) endGame(r); else bcast(r, { t: 'tick', left: r.left });
+    if (--r.left <= 0) endGame(r);
+    else {
+      bcast(r, { t: 'tick', left: r.left });
+      if (r.power) { PowerBall.update(r.power, Date.now(), Math.random, r.players); sendPower(r); }
+    }
   }, 1000);
   runHoop(r);
   sendRoom(r);
@@ -61,8 +71,8 @@ function beginPlay(r) {
 
 function startGame(r) {
   clearInterval(r.iv); clearInterval(r.hv);
-  r.state = 'count'; r.turn = 0; r.left = r.dur;
-  r.players.forEach(p => p.score = 0);
+  r.state = 'count'; r.turn = 0; r.left = r.dur; r.power = null;
+  r.players.forEach(p => { p.score = 0; p.effects = {}; p.shot = null; p.lastShot = 0; p.position = null; p.flying = false; });
   let n = 3;
   sendRoom(r); bcast(r, { t: 'cd', n });
   r.iv = setInterval(() => {
@@ -113,8 +123,9 @@ wss.on('connection', ws => {
     const r = ws.room;
     if (m.t === 'ping') return send(ws, { t: 'pong' });
     if (m.t === 'create') {
+      if (m.mode != null && !['classic', 'power'].includes(m.mode)) return send(ws, { t: 'err', msg: 'Unknown game mode' });
       leave(ws);
-      const room = { code: newCode(), max: Math.min(8, Math.max(1, m.max | 0 || 2)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
+      const room = { code: newCode(), mode: m.mode || 'classic', power: null, max: Math.min(8, Math.max(1, m.max | 0 || 2)), state: 'lobby', turn: 0, left: 0, dur: Math.min(3600, Math.max(5, m.dur | 0 || 30)), host: null, nid: 0, players: [] };
       rooms.set(room.code, room);
       join(ws, room, m.name);
     } else if (m.t === 'join') {
@@ -139,17 +150,39 @@ wss.on('connection', ws => {
       if (r.players.length < Math.min(2, r.max)) return send(ws, { t: 'err', msg: 'Need at least 2 players' });
       startGame(r);
     } else if (m.t === 'ball' && r.state === 'play') {
-      bcast(r, { t: 'ball', id: ws.player.id, x: +m.x, y: +m.y, a: +m.a }, ws);
+      if (![m.x, m.y, m.a].every(Number.isFinite)) return send(ws, { t: 'err', msg: 'Invalid ball position' });
+      ws.player.position = { x: m.x, y: m.y };
+      bcast(r, { t: 'ball', id: ws.player.id, x: m.x, y: m.y, a: m.a }, ws);
+    } else if (m.t === 'ready' && r.state === 'play' && r.power) {
+      ws.player.flying = false; ws.player.shot = null;
+    } else if (m.t === 'shot' && r.state === 'play' && r.power) {
+      const p = ws.player;
+      if (p.flying || !Number.isSafeInteger(m.shot) || m.shot <= p.lastShot) return send(ws, { t: 'err', msg: 'Invalid shot' });
+      p.lastShot = m.shot; p.shot = { id: m.shot, scored: false }; p.flying = true;
+    } else if (m.t === 'collect' && r.state === 'play' && r.power) {
+      const p = ws.player, pickup = r.power.pickups.find(q => q.id === m.id), now = Date.now();
+      if (!pickup || pickup.expires <= now) return send(ws, { t: 'notice', msg: 'That power ball is no longer available' });
+      const near = p.position && Math.abs(p.position.x - pickup.x) < 0.075 && Math.abs(p.position.y - pickup.y) < 0.075;
+      if ((m.source !== 'tap' || p.flying) && !near) return send(ws, { t: 'notice', msg: 'Hit a power ball, or tap one before shooting' });
+      const type = PowerBall.collect(r.power, p, m.id, now);
+      if (type) { sendPower(r); bcast(r, { t: 'pickup', id: p.id, type }); }
     } else if (m.t === 'score' && r.state === 'play') {
-      ws.player.score++;
-      bcast(r, { t: 'score', id: ws.player.id, score: ws.player.score });
+      const p = ws.player;
+      if (r.power) {
+        if (!p.shot || p.shot.id !== m.shot || p.shot.scored) return send(ws, { t: 'notice', msg: 'This shot has already ended' });
+        p.shot.scored = true;
+      }
+      const points = r.power ? PowerBall.score(p, r.players, Date.now()) : (p.score++, 1);
+      bcast(r, { t: 'score', id: p.id, score: p.score, points });
+      if (r.power) sendPower(r);
     } else if (m.t === 'leave') leave(ws);
   });
   ws.on('close', () => drop(ws));
 });
 
 server.listen(PORT, '0.0.0.0', () => {
+  const port = server.address().port;
   console.log('Basketball rush server running. Open one of these on every device:');
-  console.log('  http://localhost:' + PORT);
-  lan().forEach(ip => console.log('  http://' + ip + ':' + PORT));
+  console.log('  http://localhost:' + port);
+  lan().forEach(ip => console.log('  http://' + ip + ':' + port));
 });
