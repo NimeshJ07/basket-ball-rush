@@ -242,22 +242,25 @@ function collectPickup(pickup){
 
 /* ---------- network ---------- */
 const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
+// create and join wait for the connection instead of doing nothing while the server wakes up
+let queued=null;const note=t=>$('err').textContent=$('serr').textContent=t;
+function ask(o){if(ws&&ws.readyState===1)return send(o);queued=o;note('Connecting to the game server…');connect()}
 let sess=null;try{sess=JSON.parse(sessionStorage.getItem('s'))}catch(e){}
 // the seat kept in a running game after Leave, so the player can return to it
 let left=null;try{left=JSON.parse(sessionStorage.getItem('left')||localStorage.getItem('left'))}catch(e){}
 function saveLeft(v){left=v;for(const k of ['sessionStorage','localStorage'])try{v?window[k].setItem('left',JSON.stringify(v)):window[k].removeItem('left')}catch(e){}showBack()}
 function showBack(){const s=left?Math.ceil((left.until-Date.now())/1000):0;$('back').hidden=s<=0;if(s<=0)return;$('btime').textContent=clock(s);
  $('btext').replaceChildren('Rejoin game '+left.code,el('small','Your '+left.score+(left.score===1?' point is':' points are')+' saved'))}
-function rejoin(){sess={code:left.code,token:left.token};saveSess();$('err').textContent='';send({t:'rejoin',code:sess.code,token:sess.token})}
+function rejoin(){sess={code:left.code,token:left.token};saveSess();note('');ask({t:'rejoin',code:sess.code,token:sess.token})}
 setInterval(showBack,1000);
 const saveSess=()=>{try{sess?sessionStorage.setItem('s',JSON.stringify(sess)):sessionStorage.removeItem('s')}catch(e){}};
 function connect(){
  if(ws&&ws.readyState<2)return;
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
- ws.onopen=()=>{lastMsg=performance.now();$('rc').style.display='none';syncClock();if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
+ ws.onopen=()=>{lastMsg=performance.now();$('rc').style.display='none';syncClock();if(queued){send(queued);queued=null;note('')}if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
  ws.onmessage=e=>{lastMsg=performance.now();onMsg(JSON.parse(e.data))};
  ws.onclose=onClose}
-function onClose(){if(sess)$('rc').style.display='block';else if(room){goMenu();$('err').textContent='Connection lost. Reconnecting…'}setTimeout(connect,1500)}
+function onClose(){if(sess)$('rc').style.display='block';else if(queued)note('Cannot reach the game server. Trying again…');else if(room){goMenu();$('err').textContent='Connection lost. Reconnecting…'}setTimeout(connect,1500)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){connect();syncClock()}});
 // detect half-dead sockets (common on mobile networks): ping often, force a reconnect when the server goes silent
 setInterval(()=>{if(!ws||ws.readyState!==1)return;if(performance.now()-lastMsg>12000){const o=ws;o.onclose=null;o.close();onClose();return}ping()},4000);
@@ -365,12 +368,12 @@ function renderSetup(){
  $('times').replaceChildren(...TIMES.map(t=>{const b=el('button',t?fmt(t):'Custom');b.setAttribute('aria-pressed',t===choice.dur);b.onclick=()=>{choice.dur=t;renderSetup()};return b}))}
 for(const b of document.querySelectorAll('.mode'))b.onclick=()=>{choice.mode=b.dataset.m;renderSetup()};
 $('less').onclick=()=>{choice.max=Math.max(1,choice.max-1);renderSetup()};$('more').onclick=()=>{choice.max=Math.min(8,choice.max+1);renderSetup()};
-$('new').onclick=()=>{$('serr').textContent='';renderSetup();show('setup')};$('sback').onclick=()=>show('menu');
+$('new').onclick=()=>{$('serr').textContent='';renderSetup();show('setup')};$('sback').onclick=()=>{queued=null;note('');show('menu')};
 $('create').onclick=()=>{$('serr').textContent='';const d=choice.dur||(+$('dm').value||0)*60+(+$('ds').value||0);
  if(d<5||d>3600){$('serr').textContent='Game time must be between 5 seconds and 60 minutes';return}
- send({t:'create',name:name(),max:choice.max,dur:d,mode:choice.mode})};
+ ask({t:'create',name:name(),max:choice.max,dur:d,mode:choice.mode})};
 $('join').onclick=()=>{const code=$('code').value.trim().toUpperCase();$('err').textContent=code?'':'Type the 4-letter room code';if(!code)return;
- if(left&&left.code===code&&left.until>Date.now())return rejoin();send({t:'join',name:name(),code})};
+ if(left&&left.code===code&&left.until>Date.now())return rejoin();ask({t:'join',name:name(),code})};
 $('code').onkeydown=e=>{if(e.key==='Enter')$('join').click()};
 $('start').onclick=()=>send({t:'start'});$('again').onclick=()=>send({t:'restart'});
 const goMenu=()=>{room=null;me=null;phase='';state='wait';drag=false;cdT=msgT=popT=0;bits=[];show('menu')};
