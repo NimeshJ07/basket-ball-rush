@@ -12,12 +12,15 @@
     const type = Object.keys(types).find(key => (roll -= types[key].weight) < 0) || 'shield';
     power.pickups.push({ id: power.nextId++, type, x: 0.12 + random() * 0.5, expires: now + 10000 });
   }
+  // sizes on screen, shared so the server and the player agree on what touches
+  const ballRadius = (width, height) => Math.max(16, Math.min(width, height) * 0.05);
+  const pickupRadius = (width, height) => ballRadius(width, height) * 0.8;
   function pickupY(pickup, now) {
     const progress = Math.max(0, Math.min(1, 1 - (pickup.expires - now) / 10000));
     return -0.04 + progress * 0.86;
   }
   function touches(pickup, position, width, height, now) {
-    const radius = Math.max(16, Math.min(width, height) * 0.04) + 12;
+    const radius = ballRadius(width, height) + pickupRadius(width, height);
     return pickup.expires > now && Math.hypot((position.x - pickup.x) * width,
       (position.y - pickupY(pickup, now)) * height) <= radius;
   }
@@ -46,7 +49,7 @@
     player.score += points;
     return points;
   }
-  const api = { types, active, pickupY, touches, create, update, collect, score };
+  const api = { types, active, ballRadius, pickupRadius, pickupY, touches, create, update, collect, score };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PowerBall = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

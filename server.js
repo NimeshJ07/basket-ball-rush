@@ -3,6 +3,8 @@ const { WebSocketServer } = require('ws');
 const PowerBall = require('./power'), Court = require('./court');
 const PORT = process.env.PORT || 3000, DUR = 30; // DUR = round length in seconds
 
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+
 function lan() {
   const out = [];
   for (const l of Object.values(os.networkInterfaces()))
@@ -15,11 +17,12 @@ const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     return res.end(JSON.stringify({ ips: lan(), port: PORT }));
   }
-  const url = req.url.split('?')[0], script = url === '/power.js' || url === '/court.js';
-  const file = script ? url.slice(1) : 'index.html';
+  const url = req.url.split('?')[0], shared = url === '/power.js' || url === '/court.js' || /^\/assets\/[\w-]+\.(svg|woff2)$/.test(url);
+  const file = shared ? url.slice(1) : 'index.html';
   fs.readFile(path.join(__dirname, file), (e, d) => {
-    if (e) { res.writeHead(500); return res.end(file + ' missing'); }
-    res.writeHead(200, { 'Content-Type': script ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8' });
+    if (e) { res.writeHead(shared ? 404 : 500); return res.end(file + ' missing'); }
+    const type = TYPES[path.extname(file)];
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': url.startsWith('/assets/') ? 'public, max-age=86400' : 'no-cache' });
     res.end(d);
   });
 });
@@ -31,7 +34,8 @@ const bcast = (r, m, except) => r.players.forEach(p => p.ws !== except && send(p
 const pub = r => ({
   code: r.code, max: r.max, dur: r.dur, state: r.state, turn: r.turn, host: r.host,
   mode: r.mode, power: r.power, hoop: r.hoop, now: Date.now(),
-  players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone, effects: p.effects, lastShot: p.lastShot }))
+  players: r.players.map(p => ({ id: p.id, name: p.name, score: p.score, gone: p.gone, effects: p.effects, lastShot: p.lastShot,
+    shots: p.shots, baskets: p.baskets, best: p.best }))
 });
 const sendRoom = r => bcast(r, { t: 'room', room: pub(r), left: r.left });
 const sendPower = r => bcast(r, { t: 'power', power: r.power, now: Date.now(),
@@ -81,7 +85,8 @@ function beginPlay(r) {
 function startGame(r) {
   stop(r);
   r.state = 'count'; r.turn = 0; r.left = r.dur; r.power = null; r.hoop = null;
-  r.players.forEach(p => { p.score = 0; p.effects = {}; p.shot = null; p.lastShot = 0; p.position = null; p.flying = false; });
+  r.players.forEach(p => { p.score = 0; p.effects = {}; p.shot = null; p.lastShot = 0; p.position = null; p.flying = false;
+    p.shots = p.baskets = p.streak = p.best = 0; });
   let n = 3;
   sendRoom(r); bcast(r, { t: 'cd', n });
   r.iv = setInterval(() => {
@@ -153,7 +158,8 @@ wss.on('connection', ws => {
       clearTimeout(p.timer);
       if (p.ws && p.ws !== ws) { p.ws.room = p.ws.player = null; try { p.ws.close(); } catch {} }
       const back = p.gone;
-      p.ws = ws; p.gone = p.flying = false; p.shot = null; ws.room = room; ws.player = p;
+      p.ws = ws; p.gone = false; ws.room = room; ws.player = p;
+      if (back) { p.flying = false; p.shot = null; }
       if (room.players.find(q => q.id === room.host)?.gone) room.host = p.id;
       send(ws, { t: 'joined', id: p.id, token: p.token });
       if (!back) return send(ws, { t: 'room', room: pub(room), left: room.left });
@@ -175,12 +181,14 @@ wss.on('connection', ws => {
       const now = Date.now(), num = (n, or) => Number.isFinite(n) ? n : or;
       if (r.balls.length < 200) r.balls.push([ws.player.id, m.x, m.y, m.a, num(m.u, 99), num(m.v, 99), num(m.k, 0),
         Math.round(Math.min(now + 200, Math.max(now - 1000, num(m.n, now))))]);
-    } else if (m.t === 'ready' && r.state === 'play' && r.power) {
-      ws.player.flying = false; ws.player.shot = null;
-    } else if (m.t === 'shot' && r.state === 'play' && r.power) {
+    } else if (m.t === 'ready' && r.state === 'play') {
+      const p = ws.player;
+      if (p.shot && !p.shot.scored) p.streak = 0;
+      p.flying = false; p.shot = null;
+    } else if (m.t === 'shot' && r.state === 'play') {
       const p = ws.player;
       if (p.flying || !Number.isSafeInteger(m.shot) || m.shot <= p.lastShot) return send(ws, { t: 'err', msg: 'Invalid shot' });
-      p.lastShot = m.shot; p.shot = { id: m.shot, scored: false }; p.flying = true;
+      p.lastShot = m.shot; p.shot = { id: m.shot, scored: false }; p.flying = true; p.shots++;
     } else if (m.t === 'collect' && r.state === 'play' && r.power) {
       const p = ws.player, pickup = r.power.pickups.find(q => q.id === m.id), now = Date.now();
       if (!pickup || pickup.expires <= now) return send(ws, { t: 'notice', msg: 'That power ball is no longer available' });
@@ -191,12 +199,10 @@ wss.on('connection', ws => {
       if (type) { sendPower(r); bcast(r, { t: 'pickup', id: p.id, type }); }
     } else if (m.t === 'score' && r.state === 'play') {
       const p = ws.player;
-      if (r.power) {
-        if (!p.shot || p.shot.id !== m.shot || p.shot.scored) return send(ws, { t: 'notice', msg: 'This shot has already ended' });
-        p.shot.scored = true;
-      }
+      if (!p.shot || p.shot.id !== m.shot || p.shot.scored) return send(ws, { t: 'notice', msg: 'This shot has already ended' });
+      p.shot.scored = true; p.baskets++; p.best = Math.max(p.best, ++p.streak);
       const points = r.power ? PowerBall.score(p, Date.now()) : (p.score++, 1);
-      bcast(r, { t: 'score', id: p.id, score: p.score, points });
+      bcast(r, { t: 'score', id: p.id, score: p.score, points, streak: p.streak });
       moveHoop(r);
       if (r.power) sendPower(r);
     } else if (m.t === 'leave') leave(ws);

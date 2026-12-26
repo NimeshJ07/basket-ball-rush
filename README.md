@@ -2,7 +2,9 @@
 
 Run `npm start`, then open the displayed address on each device. The host chooses the player count, round length, and mode. Classic Mode remains the default.
 
-All modes feature an indoor arena with overhead lights, crowd silhouettes, teal-and-amber trim, and a wooden court. Background artwork is generated locally, cached for smooth rendering, and rebuilt on canvas resize; no image downloads are needed.
+All modes are played on a rooftop court at sunset. The layout adapts to phones (upright and sideways) and laptops. The two court pictures and the fonts are in `assets/`; balls, hoop and effects are drawn in code. Fonts: Lilita One and Nunito, both under the SIL Open Font License (see `assets/`).
+
+Sounds are made in code with Web Audio. The speaker button turns them off, and the choice is remembered. The result screen shows baskets, accuracy and best streak, counted by the server.
 
 ## Ghost Mode
 
@@ -12,7 +14,7 @@ Select **Ghost Mode** when creating a room. Basketballs pass through other playe
 
 Select **Power Ball Mode** before creating a room. Everyone in the room uses the same mode, including on replay and reconnect.
 
-Two power-ups drop from above the screen when play starts. Another drops every 3 seconds, up to 3 on court. They fall smoothly toward the floor and disappear after 10 seconds. Collect one only by hitting it with your basketball during a shot; clicking or tapping a pickup cannot collect it. The server checks the shot state and collision at the pickup's current falling position, awarding a contested pickup to the first successful collector. Pickups use compact 30px icons (flame, lightning, gem, and shield) with a shrinking expiry ring. Your basketball keeps its original appearance with no letters or numbers; auras and Fire trails appear only after collecting the corresponding power and disappear when it expires. Active ability names and countdowns remain in the status bar.
+Two power-ups drop from above the screen when play starts. Another drops every 3 seconds, up to 3 on court. They fall smoothly toward the floor and disappear after 10 seconds. Collect one only by hitting it with your basketball during a shot; clicking or tapping a pickup cannot collect it. The server checks the shot state and collision at the pickup's current falling position, awarding a contested pickup to the first successful collector. Pickups are round icons (flame, lightning, star, and shield) with a white ring that shrinks until they expire. Auras and Fire trails appear only after collecting a power and disappear when it expires. Active powers and their countdowns are shown under the scores.
 
 | Ball | Spawn chance | Ability |
 | --- | --- | --- |
@@ -32,13 +34,13 @@ This game has no walking, jumping, or tackling avatars: Boost affects basketball
 
 - The hoop is a formula of the server clock (`court.js`), so every device computes the same position itself.
 - Ball positions are sent together about 30 times a second and shown 120 ms in the past, gliding between known points.
-- The arena is painted once on a separate canvas, balls and glows are reused images, and slow devices drop resolution before frame rate.
+- The court is painted once on a separate canvas, balls and glows are reused images, and slow devices drop resolution before frame rate.
 
 ## When a basket counts
 
-The ball must enter the rim from above and go well inside the net, measured against the moving hoop. The net holds the ball sideways while it falls through, so a counted basket always looks like one. Other players' balls are drawn relative to the rim as their owner saw them.
+Each throw can score once, and the server refuses a score without a throw. The ball must enter the rim from above and go well inside the net, measured against the moving hoop. The net holds the ball sideways while it falls through, so a counted basket always looks like one. Other players' balls are drawn relative to the rim as their owner saw them.
 
 ## Validation
 
 - `npm run build`: checks server and shared-rule JavaScript syntax.
-- `npm test`: tests hoop motion, basket detection with a moving hoop, starting early, leaving and rejoining. Uses Node's built-in runner.
+- `npm test`: tests hoop motion, basket detection with a moving hoop, starting early, leaving and rejoining, shot statistics, and file serving. Uses Node's built-in runner.

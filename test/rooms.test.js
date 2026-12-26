@@ -49,7 +49,7 @@ test('one player cannot start a room for three; two can, and either may press st
 test('a player can leave and rejoin while the game runs, keeping the score', async () => {
   const { a, b, code, seat } = await game(), playing = a.wait(state('play'));
   a.send({ t: 'start' }); await playing;
-  const scored = a.wait(m => m.t === 'score'); b.send({ t: 'score', shot: 1 }); await scored;
+  const scored = a.wait(m => m.t === 'score'); b.send({ t: 'shot', shot: 1 }); b.send({ t: 'score', shot: 1 }); await scored;
   const gone = a.wait(m => m.t === 'room' && m.room.players[1].gone); b.send({ t: 'leave' }); await gone;
   const back = a.wait(m => m.t === 'room' && !m.room.players[1].gone), mine = b.wait(state('play'));
   b.send({ t: 'rejoin', code, token: seat.token });
@@ -78,4 +78,26 @@ test('the game keeps running when everyone leaves, and the first to return becom
   const back = b.wait(state('play')); b.send({ t: 'rejoin', code, token: seat.token });
   assert.strictEqual((await back).room.host, seat.id);
   a.close(); b.close();
+});
+
+test('a basket counts once per throw, and accuracy and streak are kept', async () => {
+  const { a, b } = await game({ dur: 6 }), playing = a.wait(state('play'));
+  a.send({ t: 'start' }); await playing;
+  const over = a.wait(state('over'));
+  b.send({ t: 'score', shot: 1 }); // no throw: refused
+  for (const [id, hit] of [[1, 1], [2, 1], [3, 0], [4, 1]]) {
+    b.send({ t: 'shot', shot: id });
+    if (hit) { b.send({ t: 'score', shot: id }); b.send({ t: 'score', shot: id }); }
+    b.send({ t: 'ready' });
+  }
+  const p = (await over).room.players[1];
+  assert.deepStrictEqual([p.score, p.shots, p.baskets, p.best], [3, 4, 3, 2]);
+  a.close(); b.close();
+});
+
+test('art and fonts are served, and nothing outside that folder is', async () => {
+  const get = async p => { const r = await fetch('http://127.0.0.1:' + PORT + p); return [r.status, r.headers.get('content-type')]; };
+  assert.deepStrictEqual(await get('/assets/court-tall.svg'), [200, 'image/svg+xml']);
+  assert.deepStrictEqual(await get('/assets/nunito.woff2'), [200, 'font/woff2']);
+  for (const p of ['/server.js', '/package.json', '/assets/..%2fserver.js']) assert.match((await get(p))[1], /html/);
 });
