@@ -6,7 +6,7 @@
 <title>Basketball rush: multiplayer</title>
 <style>
 html,body{height:100%;margin:0;background:#1b2740;overflow:hidden;font-family:Georgia,serif;color:#fff}
-canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+canvas{position:fixed;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:grab}#bg{pointer-events:none}
 #hud{position:fixed;top:0;left:0;right:0;display:none;align-items:center;gap:8px;padding:10px 12px;pointer-events:none;flex-wrap:wrap}
 .chip{padding:4px 10px;border-radius:14px;background:rgba(8,14,28,.55);font-weight:700;font-size:15px;border:2px solid transparent}
 .chip.on{border-color:#ffd27a}
@@ -27,16 +27,18 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
 .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:8px}
 .sm{opacity:.75;font-size:14px;text-align:center;margin:8px 0}
 #powerstatus{width:100%;font-size:13px;color:#ffe4a3;line-height:1.5}
+#gleave{width:auto;margin:0;padding:8px 14px;font-size:14px;background:rgba(8,14,28,.7);border:1px solid #5b7390;pointer-events:auto}
 #modehelp{text-align:left;line-height:1.5;font-size:13px}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="bg"></canvas><canvas id="c"></canvas>
 <div id="rc" style="position:fixed;bottom:10px;left:50%;transform:translateX(-50%);background:#d6402f;padding:6px 14px;border-radius:14px;display:none;z-index:9">Reconnecting…</div>
-<div id="hud"><span id="chips" style="display:contents"></span><span id="tm"></span><span id="powerstatus" role="status" aria-live="polite"></span></div>
+<div id="hud"><span id="chips" style="display:contents"></span><span id="tm"></span><button id="gleave">Leave</button><span id="powerstatus" role="status" aria-live="polite"></span></div>
 <div id="ui">
  <div class="panel" id="menu">
   <h1 id="mh">Basketball rush</h1>
+  <button id="back" style="display:none"></button>
   <input id="name" placeholder="Your name" maxlength="12">
   <div id="cr">
   <select id="max" aria-label="Players"></select>
@@ -72,14 +74,22 @@ hr{border:0;border-top:1px solid #3a5086;margin:14px 0}
  </div>
 </div>
 <script src="/power.js"></script>
+<script src="/court.js"></script>
 <script>
 const fmt=t=>t>=60?Math.floor(t/60)+':'+String(t%60).padStart(2,'0'):t+'s';
-const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d');
+const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d'),bgc=$('bg');
 let W,H,G,S,floorY,r,maxDrag,hoop,ball,state='wait',timeLeft=0,scored=false,timer=0,sway=0,msg='',msgT=0,drag=false,st={x:0,y:0},cur={x:0,y:0},T=0,last=performance.now();
-let others={},cdTxt='',cdT=0,acc=0,lw=0;const H_STEP=1/240;
-let ws,me=null,room=null,lastTurn=-1,tgt=null,sendT=0,lastT=-1,info=null,lastMsg=0,hy=null;
-let clockOffset=0,shotId=0,pendingPickups=new Map(),trail=[],powerHud='';
-const powerNow=()=>Date.now()+clockOffset;
+let others={},cdTxt='',cdT=0,acc=0,lw=0,lh=0;const H_STEP=1/240;
+let ws,me=null,room=null,lastTurn=-1,sendT=0,lastT=-1,info=null,lastMsg=0;
+let net=Court.newNet(),hoopJump=0,throwNo=0,quality=Math.min(2,devicePixelRatio||1),slow=0,needDraw=true;
+let clockOffset=null,clockGoal=null,pings=[],shotId=0,pendingPickups=new Map(),trail=[],powerHud='';
+// Server clock. The fastest of the last few pings gives the best estimate; loop() eases towards it so nothing jumps.
+const powerNow=()=>performance.now()+(clockOffset??0);
+function setClock(goal){clockGoal=goal;if(clockOffset==null||Math.abs(goal-clockOffset)>250)clockOffset=goal}
+function onPong(m){if(m.c==null)return;const now=performance.now(),rtt=now-m.c;pings.push({rtt,off:m.now+rtt/2-now});if(pings.length>8)pings.shift();
+ setClock(pings.reduce((a,b)=>b.rtt<a.rtt?b:a).off)}
+const ping=()=>send({t:'ping',c:performance.now()});
+function syncClock(){pings=[];for(let i=0;i<4;i++)setTimeout(ping,i*150)}
 const powerMode=()=>room&&room.mode==='power';
 const hasPower=(type,p=shooter())=>powerMode()&&PowerBall.active(p,type,powerNow());
 function updatePowerHud(){
@@ -91,58 +101,65 @@ function updatePowerHud(){
 function collectPickup(pickup){
  if((pendingPickups.get(pickup.id)||0)>performance.now())return;
  pendingPickups.set(pickup.id,performance.now()+1200);
- send({t:'ball',x:ball.x/W,y:ball.y/H,a:ball.a});
+ sendBall();
  send({t:'collect',id:pickup.id,source:'hit',w:W,h:H});
 }
 
 /* ---------- network ---------- */
 const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
 let sess=null;try{sess=JSON.parse(sessionStorage.getItem('s'))}catch(e){}
+// the seat kept in a running game after Leave, so the player can return to it
+let left=null;try{left=JSON.parse(sessionStorage.getItem('left')||localStorage.getItem('left'))}catch(e){}
+function saveLeft(v){left=v;for(const k of ['sessionStorage','localStorage'])try{v?window[k].setItem('left',JSON.stringify(v)):window[k].removeItem('left')}catch(e){}showBack()}
+function showBack(){const s=left?Math.ceil((left.until-Date.now())/1000):0;$('back').style.display=s>0?'block':'none';if(s>0)$('back').textContent='Rejoin game '+left.code+' ('+fmt(s)+' left)'}
+function rejoin(){sess={code:left.code,token:left.token};saveSess();$('err').textContent='';send({t:'rejoin',code:sess.code,token:sess.token})}
+setInterval(showBack,1000);
 const saveSess=()=>{try{sess?sessionStorage.setItem('s',JSON.stringify(sess)):sessionStorage.removeItem('s')}catch(e){}};
 function connect(){
  if(ws&&ws.readyState<2)return;
  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
- ws.onopen=()=>{lastMsg=performance.now();$('rc').style.display='none';if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
+ ws.onopen=()=>{lastMsg=performance.now();$('rc').style.display='none';syncClock();if(sess&&sess.code)send({t:'rejoin',code:sess.code,token:sess.token})};
  ws.onmessage=e=>{lastMsg=performance.now();onMsg(JSON.parse(e.data))};
  ws.onclose=onClose}
 function onClose(){if(sess)$('rc').style.display='block';else{room=null;me=null;show('menu');$('hud').style.display='none';$('err').textContent='Connection lost. Reconnecting...'}setTimeout(connect,1500)}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)connect()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){connect();syncClock()}});
 // detect half-dead sockets (common on mobile networks): ping often, force a reconnect when the server goes silent
-setInterval(()=>{if(!ws||ws.readyState!==1)return;if(performance.now()-lastMsg>12000){const o=ws;o.onclose=null;o.close();onClose();return}send({t:'ping'})},4000);
+setInterval(()=>{if(!ws||ws.readyState!==1)return;if(performance.now()-lastMsg>12000){const o=ws;o.onclose=null;o.close();onClose();return}ping()},4000);
 function onMsg(m){
- if(m.t==='joined'){me=m.id;sess={code:sess&&sess.code||null,token:m.token};saveSess()}
- else if(m.t==='room'){room=m.room;clockOffset=room.now-Date.now();shotId=Math.max(shotId,room.players.find(p=>p.id===me)?.lastShot||0);if(sess){sess.code=m.room.code;saveSess()}if(m.left!=null)timeLeft=m.left;showRoom()}
+ if(m.t==='pong')onPong(m);
+ else if(m.t==='joined'){me=m.id;sess={code:sess&&sess.code||null,token:m.token};saveSess()}
+ else if(m.t==='room'){room=m.room;if(!pings.length)setClock(room.now-performance.now());shotId=Math.max(shotId,room.players.find(p=>p.id===me)?.lastShot||0);if(sess){sess.code=m.room.code;saveSess()}if(m.left!=null)timeLeft=m.left;showRoom()}
  else if(m.t==='tick')timeLeft=m.left;
- else if(m.t==='ball'){const o=others[m.id]||(others[m.id]={id:m.id,x:m.x,y:m.y,a:m.a,vx:0,vy:0}),now=performance.now()/1000,dt=now-(o.pt||0);
-  if(o.tx!=null&&dt>0&&dt<0.3){o.vx=o.vx*0.5+(m.x-o.tx)*W/dt*0.5;o.vy=o.vy*0.5+(m.y-o.ty)*H/dt*0.5}else{o.vx=o.vy=0}
-  o.pt=now;o.tx=m.x;o.ty=m.y;o.ta=m.a;o.seen=T}
- else if(m.t==='hoop')hy=m.h;
+ else if(m.t==='balls'){for(const [id,x,y,a,u,v,k,n] of m.b){if(id===me)continue;const o=others[id]||(others[id]={id,buf:[]});
+  const prev=o.buf[o.buf.length-1];if(prev&&n<=prev.n)continue;
+  o.buf.push({x,y,a,u,v,k,n});if(o.buf.length>40)o.buf.shift();o.seen=T}}
+ else if(m.t==='hoop'&&room){const now=powerNow();if(room.hoop)hoopJump+=Court.heightAt(room.hoop,now)-Court.heightAt(m.hoop,now);room.hoop=m.hoop}
  else if(m.t==='cd'){cdTxt=m.n>0?String(m.n):'Start!';cdT=m.n>0?1:0.9}
    else if(m.t==='score'){const p=room&&room.players.find(p=>p.id===m.id);if(p)p.score=m.score;
     if(m.id===me){msg='+'+m.points;msgT=0.8}renderHud()}
    else if(m.t==='power'&&room&&room.state==='play'){
-    clockOffset=m.now-Date.now();room.power=m.power;
+    room.power=m.power;
     for(const update of m.players){const p=room.players.find(p=>p.id===update.id);if(p){p.score=update.score;p.effects=update.effects}}
     for(const id of pendingPickups.keys())if(!room.power.pickups.some(p=>p.id===id))pendingPickups.delete(id);
     renderHud()}
    else if(m.t==='pickup'&&room){const p=room.players.find(p=>p.id===m.id);msg=(m.id===me?'You':p?.name||'Player')+' collected '+PowerBall.types[m.type].name;msgT=1.5}
    else if(m.t==='notice'){msg=m.msg;msgT=1.5}
-   else if(m.t==='err'){if(m.expired){sess=null;saveSess();room=null;me=null;$('hud').style.display='none';show('menu')}$('err').textContent=m.msg;msg=m.msg;msgT=2}}
+   else if(m.t==='err'){if(m.expired){sess=null;saveSess();saveLeft(null);room=null;me=null;$('hud').style.display='none';show('menu')}$('err').textContent=m.msg;msg=m.msg;msgT=2}}
  const shooter=()=>room&&room.state==='play'?room.players.find(p=>p.id===me)||null:null;
 const isMine=()=>!!shooter();
 const hue=p=>p?(p.id*53+20)%360:20;
 
 /* ---------- UI ---------- */
-function show(id){$('ui').style.display=id?'flex':'none';for(const p of document.querySelectorAll('.panel'))p.style.display=p.id===id?'block':'none'}
+function show(id){needDraw=true;$('ui').style.display=id?'flex':'none';for(const p of document.querySelectorAll('.panel'))p.style.display=p.id===id?'block':'none'}
 function el(tag,txt,css){const e=document.createElement(tag);if(txt!=null)e.textContent=txt;if(css)e.style.cssText=css;return e}
 function inviteLink(){const local=/^(localhost|127\.)/.test(location.hostname);
  const base=local&&info&&info.ips[0]?'http://'+info.ips[0]+':'+info.port:location.origin;return base+'/?room='+room.code}
 function showRoom(){
  if(room.state==='lobby'){lastTurn=-1;state='wait';$('hud').style.display='none';show('lobby');renderLobby()}
- else if(room.state==='count'){others={};pendingPickups.clear();trail=[];msg='';msgT=0;hy=null;hoop.y=hoop.y0;lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
+ else if(room.state==='count'){others={};pendingPickups.clear();trail=[];msg='';msgT=0;hoopJump=0;hoop.y=hoop.y0;hoop.vy=0;if(left&&left.code===room.code)saveLeft(null);lastTurn=-1;show(null);$('hud').style.display='flex';state='wait';drag=false;reset();timeLeft=room.dur;$('tm').textContent=fmt(room.dur);$('tm').className='';lastT=-1;renderHud()}
  else if(room.state==='play'){
   show(null);$('hud').style.display='flex';
-  if(lastTurn!==0){others={};lastTurn=0;state='idle';drag=false;reset()}
+  if(lastTurn!==0){others={};lastTurn=0;state='idle';drag=false;hoopJump=0;if(left&&left.code===room.code)saveLeft(null);reset()}
   else if(powerMode()&&state==='idle')send({t:'ready'});
   renderHud()}
  else{lastTurn=-1;state='wait';$('hud').style.display='none';show('over');renderResult()}}
@@ -152,9 +169,9 @@ function renderLobby(){
  room.players.forEach(p=>{const d=el('div',null);d.className='pl';const n=el('span',p.name+(p.id===me?' (you)':''));
   const dot=el('span',null);dot.className='dot';dot.style.background='hsl('+hue(p)+',80%,60%)';n.prepend(dot);
   d.append(n,el('span',p.id===room.host?'host':''));L.append(d)});
- const left=room.max-room.players.length,host=room.host===me;
- $('lstat').textContent=(powerMode()?'Power Ball Mode':room.mode==='ghost'?'Ghost Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. Waiting for '+left+' more player'+(left===1?'':'s')+'. The game starts when the room is full.'+(powerMode()?' Hit falling power-ups with your basketball. They cannot be clicked or tapped.':room.mode==='ghost'?' Basketballs pass through each other; rim and backboard collisions stay on.':'');
- $('start').style.display=host&&room.players.length>=2?'block':'none'}
+ const n=room.players.length,free=room.max-n;
+ $('lstat').textContent=(powerMode()?'Power Ball Mode':room.mode==='ghost'?'Ghost Mode':'Classic Mode')+'. Round length: '+fmt(room.dur)+'. '+n+' of '+room.max+' players joined. '+(n>1?'Start now, or wait for '+free+' more.':'You need at least one more player to start.')+(powerMode()?' Hit falling power-ups with your basketball. They cannot be clicked or tapped.':room.mode==='ghost'?' Basketballs pass through each other; rim and backboard collisions stay on.':'');
+ $('start').style.display=n>=2?'block':'none';$('start').textContent='Start now with '+n+' players'}
 function renderHud(){
  const c=$('chips');c.replaceChildren();const s=shooter();
    room.players.forEach(p=>{if(p.gone)return;const e=el('span',p.name+': '+p.score);e.className='chip'+(s&&s.id===p.id?' on':'');
@@ -163,37 +180,41 @@ function renderHud(){
  const pl=room.players.filter(p=>!p.gone||true).slice().sort((a,b)=>b.score-a.score),top=pl[0].score,w=pl.filter(p=>p.score===top);
  $('win').textContent=pl.length===1?'Time up! Score: '+pl[0].score:w.length>1?'It is a tie!':w[0].name+' wins!';
  const R=$('rank');R.replaceChildren();
- pl.forEach((p,i)=>{const d=el('div',null);d.className='pl';d.append(el('span',(i+1)+'. '+p.name+(p.id===me?' (you)':'')),el('span',p.score));R.append(d)});
+ pl.forEach((p,i)=>{const d=el('div',null);d.className='pl';d.append(el('span',(i+1)+'. '+p.name+(p.id===me?' (you)':p.gone?' (left)':'')),el('span',p.score));R.append(d)});
  const host=room.host===me;$('again').style.display=host?'block':'none';$('ostat').textContent=host?'':'Waiting for the host to restart.'}
 const name=()=>$('name').value.trim()||'Player';
 $('create').onclick=()=>{$('err').textContent='';const d=(+$('dm').value||0)*60+(+$('ds').value||0);
  if(d<5||d>3600){$('err').textContent='Game time must be between 5 seconds and 60 minutes';return}
    send({t:'create',name:name(),max:+$('max').value,dur:d,mode:$('mode').value})};
  $('mode').onchange=()=>{$('modehelp').hidden=$('mode').value!=='power';$('ghosthelp').hidden=$('mode').value!=='ghost'};
- $('join').onclick=()=>{$('err').textContent='';send({t:'join',name:name(),code:$('code').value})};
+ $('join').onclick=()=>{$('err').textContent='';if(left&&left.code===$('code').value.trim().toUpperCase()&&left.until>Date.now())return rejoin();send({t:'join',name:name(),code:$('code').value})};
  $('start').onclick=()=>send({t:'start'});
 $('again').onclick=()=>send({t:'restart'});
-const leaveRoom=()=>{sess=null;saveSess();send({t:'leave'});room=null;me=null;state='wait';$('hud').style.display='none';$('err').textContent='';show('menu')};
-$('lleave').onclick=$('oleave').onclick=leaveRoom;
+const leaveRoom=()=>{if(sess&&room&&(room.state==='play'||room.state==='count'))saveLeft({code:room.code,token:sess.token,until:Date.now()+(timeLeft+(room.state==='count'?3:0))*1000});
+ sess=null;saveSess();send({t:'leave'});room=null;me=null;state='wait';drag=false;cdT=msgT=0;$('hud').style.display='none';$('err').textContent='';show('menu')};
+$('lleave').onclick=$('oleave').onclick=$('gleave').onclick=leaveRoom;$('back').onclick=rejoin;
 $('copy').onclick=()=>{const t=inviteLink();(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{}).finally(()=>{$('copy').textContent='Copied!';setTimeout(()=>$('copy').textContent='Copy invite link',1200)})};
 for(let i=1;i<=8;i++){const o=el('option',i===1?'1 player (solo)':i+' players');o.value=i;$('max').append(o)}
 $('max').value=2;
 fetch('/info').then(r=>r.json()).then(j=>info=j).catch(()=>{});
 const qr=new URLSearchParams(location.search).get('room');if(qr){$('code').value=qr.toUpperCase();$('cr').style.display='none';$('mh').textContent='Join the game';$('newroom').style.display='block';$('newroom').onclick=()=>{location.href=location.pathname}}
-show('menu');connect();
+show('menu');showBack();connect();
 
 /* ---------- game (from the original) ---------- */
-function layout(){const d=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*d;cv.height=H*d;x.setTransform(d,0,0,d,0,0);
- const ow=lw;lw=W;
+function sizeCanvas(){cv.width=bgc.width=Math.round(W*quality);cv.height=bgc.height=Math.round(H*quality);x.setTransform(cv.width/W,0,0,cv.height/H,0,0);sprites.clear();drawBackground();needDraw=true}
+function layout(){const ow=lw,oh=lh;W=innerWidth;H=innerHeight;lw=W;lh=H;
  floorY=H*0.86;r=Math.max(16,Math.min(W,H)*0.04);G=H*3.4;S=Math.sqrt(G*(0.7*W+0.9*H));maxDrag=H*0.4;
- hoop={x:W*0.76,y0:H*0.4,y:H*0.4,R:r*1.55};
- // keep the ball where it was on resize (mobile toolbars fire resize often) instead of restarting the shot
- if(ball&&ow){ball.x*=W/ow;ball.home=ball.x;ball.y=floorY-r;ball.vx=ball.vy=0;drag=false;trail=[];if(state==='fly'){state='idle';scored=false;timer=0;if(powerMode()&&isMine())send({t:'ready'})}}else reset()}
+ hoop={x:W*0.76,y0:H*0.4,y:hoop?hoop.y*H/oh:H*0.4,vy:0,R:r*1.55};
+ sizeCanvas();
+ // keep the ball and any shot in flight on resize (mobile toolbars fire resize often)
+ if(ball&&ow){const kx=W/ow,ky=H/oh;ball.x*=kx;ball.home*=kx;ball.vx*=kx;ball.vy*=ky;ball.y=state==='fly'?ball.y*ky:floorY-r;drag=false;trail=[];net.rel=null}else reset()}
 function reset(){ // ball restarts from a new random spot (never close to the previous one)
  const px=ball?ball.x:-1;let nx;
  do{nx=W*(0.1+Math.random()*0.38)}while(ball&&Math.abs(nx-px)<W*0.08);
- ball={x:nx,y:floorY-r,vx:0,vy:0,a:0,home:nx};trail=[];scored=false;timer=0;if(state==='fly')state='idle';
- if(powerMode()&&isMine())send({t:'ready'})}
+ ball={x:nx,y:floorY-r,vx:0,vy:0,a:0,home:nx};trail=[];net=Court.newNet();throwNo++;scored=false;timer=0;if(state==='fly')state='idle';
+ if(isMine()){sendBall();if(powerMode())send({t:'ready'})}}
+function sendBall(){sendT=0;const f=(n,d)=>+n.toFixed(d);
+ send({t:'ball',x:f(ball.x/W,4),y:f(ball.y/H,4),a:f(ball.a,2),u:f((ball.x-hoop.x)/hoop.R,2),v:f((ball.y-hoop.y)/hoop.R,2),k:throwNo,n:Math.round(powerNow())})}
 function launch(dx,dy){if(dy<25)return null;
  const pw=Math.min(1,Math.hypot(dx,dy)/maxDrag),ax=dx+dy*0.9,n=Math.hypot(ax,dy);
  let vx=S*pw*ax/n*(hasPower('boost')?1.2:1),vy=S*pw*dy/n*(hasPower('boost')?1.25:1);
@@ -205,22 +226,22 @@ cv.addEventListener('pointerdown',e=>{
  if(Math.hypot(e.clientX-ball.x,e.clientY-ball.y)<r*2.6){drag=true;st={x:e.clientX,y:e.clientY};cur={...st};cv.setPointerCapture(e.pointerId);cv.style.cursor='grabbing'}});
 cv.addEventListener('pointermove',e=>{cur={x:e.clientX,y:e.clientY}});
 function release(){if(!drag)return;drag=false;cv.style.cursor='grab';
- const v=launch(cur.x-st.x,st.y-cur.y);if(v){ball.vx=v.vx;ball.vy=v.vy;state='fly';timer=0;scored=false;if(powerMode())send({t:'shot',shot:++shotId})}}
+ const v=launch(cur.x-st.x,st.y-cur.y);if(v){sendBall();net=Court.newNet();ball.vx=v.vx;ball.vy=v.vy;state='fly';timer=0;scored=false;if(powerMode())send({t:'shot',shot:++shotId})}}
 cv.addEventListener('pointerup',release);cv.addEventListener('pointercancel',release);
 
 function hit(cx,cy,rad,e){const dx=ball.x-cx,dy=ball.y-cy,d=Math.hypot(dx,dy),m=r+rad;
- if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x=cx+nx*m;ball.y=cy+ny*m;const vn=ball.vx*nx+ball.vy*ny;
+ if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x=cx+nx*m;ball.y=cy+ny*m;const vn=ball.vx*nx+(ball.vy-hoop.vy)*ny;
   if(vn<0){ball.vx-=(1+e)*vn*nx;ball.vy-=(1+e)*vn*ny}}}
 function ballHit(o){ // my ball bounces off another player's ball (equal masses, so each side takes half the impulse)
- if(!room||room.mode==='ghost'||o.x==null||T-o.seen>2)return;const p=room.players.find(q=>q.id==o.id);if(!p||p.gone||p.id===me||hasPower('shield')||hasPower('shield',p))return;
- const dx=ball.x-o.x*W,dy=ball.y-o.y*H,d=Math.hypot(dx,dy),m=r*2;
+ if(!room||room.mode==='ghost'||o.px==null||T-o.seen>3)return;const p=room.players.find(q=>q.id==o.id);if(!p||p.gone||p.id===me||hasPower('shield')||hasPower('shield',p))return;
+ const dx=ball.x-o.px,dy=ball.y-o.py,d=Math.hypot(dx,dy),m=r*2;
  if(d<m&&d>0){const nx=dx/d,ny=dy/d;ball.x+=nx*(m-d);ball.y+=ny*(m-d);
   const vn=(ball.vx-o.vx)*nx+(ball.vy-o.vy)*ny;
   if(vn<0){const j=(1+0.8)*vn/2;ball.vx-=j*nx;ball.vy-=j*ny}}}
 function miss(){msg='Miss';msgT=0.45;reset();state='idle'}
 function step(dt){
  if(state!=='fly')return;
- timer+=dt;const py=ball.y;
+ timer+=dt;
  ball.vy+=G*dt;ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;ball.a+=ball.vx*dt/r;
  if(powerMode()){
   const now=powerNow(),position={x:ball.x/W,y:ball.y/H};
@@ -233,26 +254,30 @@ function step(dt){
  if(ball.y<r){ball.y=r;ball.vy=Math.abs(ball.vy)*0.3}
  const bx=hoop.x+hoop.R+5,bt=hoop.y-H*0.17,bb=hoop.y+H*0.03;
  if(ball.x+r>bx&&ball.x<bx+14&&ball.y>bt&&ball.y<bb){ball.x=bx-r;ball.vx=-Math.abs(ball.vx)*0.4}
- if(!scored&&py<hoop.y&&ball.y>=hoop.y&&ball.vy>0&&Math.abs(ball.x-hoop.x)<hoop.R-r*0.3){
-  scored=true;send({t:'score',shot:shotId});sway=1;timer=0}
- if(scored&&Math.abs(ball.x-hoop.x)<hoop.R&&ball.y>hoop.y&&ball.y<hoop.y+hoop.R*1.6){ball.vx*=0.96;ball.vy*=0.98}
+ if(Court.passNet(net,ball,hoop,r)){scored=true;send({t:'score',shot:shotId});sway=1;timer=0}
  if(ball.y>floorY-r){if(!scored){miss();return}ball.y=floorY-r;ball.vy=-ball.vy*0.4}
  if(scored&&timer>0.4){reset();state='idle';return}
  if(!scored&&(timer>2.6||ball.x>W+60||ball.x<-60)){miss()}}
 
+// Shaded shapes are painted once and reused: gradients and blurs are too slow to rebuild every frame on phones.
+const sprites=new Map();
+function sprite(key,size,paint){let s=sprites.get(key);
+ if(!s){s=document.createElement('canvas');s.width=s.height=Math.ceil(size*2*quality);const c=s.getContext('2d');c.setTransform(quality,0,0,quality,size*quality,size*quality);paint(c);s.half=s.width/quality/2;sprites.set(key,s)}
+ return s}
+const stamp=(s)=>x.drawImage(s,-s.half,-s.half,s.half*2,s.half*2);
 function drawBall(px,py,a,h){
- x.save();x.translate(px,py);
- const sm='hsl('+h+',70%,12%)',g=x.createRadialGradient(-r*0.35,-r*0.4,r*0.1,0,0,r);
- g.addColorStop(0,'hsl('+h+',85%,72%)');g.addColorStop(1,'hsl('+h+',75%,38%)');
- x.fillStyle=g;x.beginPath();x.arc(0,0,r,0,7);x.fill();
- x.save();x.rotate(a);x.strokeStyle=sm;x.lineWidth=Math.max(1.5,r*0.07);
- x.beginPath();x.moveTo(-r,0);x.lineTo(r,0);x.moveTo(0,-r);x.lineTo(0,r);x.stroke();
- x.beginPath();x.arc(-r*1.35,0,r*1.05,-0.95,0.95);x.stroke();x.beginPath();x.arc(r*1.35,0,r*1.05,Math.PI-0.95,Math.PI+0.95);x.stroke();x.restore();
-   x.strokeStyle=sm;x.lineWidth=1.5;x.beginPath();x.arc(0,0,r,0,7);x.stroke();x.restore()}
+ const sm='hsl('+h+',70%,12%)';
+ const base=sprite('ball'+h,r+2,c=>{const g=c.createRadialGradient(-r*0.35,-r*0.4,r*0.1,0,0,r);
+  g.addColorStop(0,'hsl('+h+',85%,72%)');g.addColorStop(1,'hsl('+h+',75%,38%)');
+  c.fillStyle=g;c.beginPath();c.arc(0,0,r,0,7);c.fill();c.strokeStyle=sm;c.lineWidth=1.5;c.stroke()});
+ const seams=sprite('seams'+h,r+2,c=>{c.beginPath();c.arc(0,0,r,0,7);c.clip();c.strokeStyle=sm;c.lineWidth=Math.max(1.5,r*0.07);
+  c.beginPath();c.moveTo(-r,0);c.lineTo(r,0);c.moveTo(0,-r);c.lineTo(0,r);c.stroke();
+  c.beginPath();c.arc(-r*1.35,0,r*1.05,-0.95,0.95);c.stroke();c.beginPath();c.arc(r*1.35,0,r*1.05,Math.PI-0.95,Math.PI+0.95);c.stroke()});
+ x.save();x.translate(px,py);stamp(base);x.rotate(a);stamp(seams);x.restore()}
 
  function drawAura(px,py,type,size){
   const def=PowerBall.types[type];x.save();x.translate(px,py);x.strokeStyle=def.color;x.fillStyle=def.color;x.lineWidth=2;
-  x.shadowColor=def.color;x.shadowBlur=14;
+  stamp(sprite('glow'+type,size*2.2,c=>{const g=c.createRadialGradient(0,0,size*0.8,0,0,size*2.2);g.addColorStop(0,def.color+'88');g.addColorStop(1,def.color+'00');c.fillStyle=g;c.beginPath();c.arc(0,0,size*2.2,0,7);c.fill()}));
   if(type==='fire'){
    for(let i=0;i<5;i++){const a=i*Math.PI*2/5+T*2,reach=size*(1.65+Math.sin(T*14+i)*0.2);x.beginPath();x.moveTo(Math.cos(a-0.3)*size,Math.sin(a-0.3)*size);x.lineTo(Math.cos(a)*reach,Math.sin(a)*reach);x.lineTo(Math.cos(a+0.3)*size,Math.sin(a+0.3)*size);x.fill()}
   }else if(type==='boost'){
@@ -305,19 +330,28 @@ function drawBall(px,py,a,h){
   }
  }
 
- function drawOthers(){ // other players: faded ball + faded hoop line + name
+ // Other players' balls are shown a moment in the past, between two known positions, so they glide even on a weak network.
+ const LAG=120;
+ function placeOther(o){
+  const t=powerNow()-LAG,buf=o.buf;while(buf.length>2&&buf[1].n<=t)buf.shift();
+  const a=buf[0],b=buf[1];let f=0;o.vx=o.vy=0;
+  if(b&&b.k===a.k){f=Math.max(0,Math.min(1.5,(t-a.n)/(b.n-a.n)));const s=1000/(b.n-a.n);if(f<1.5){o.vx=(b.x-a.x)*W*s;o.vy=(b.y-a.y)*H*s}}
+  const e=b&&(b.k!==a.k&&t>=b.n)?b:a,g=b&&b.k===a.k?b:e,mix=k=>e[k]+(g[k]-e[k])*f;
+  o.a=mix('a');o.px=mix('x')*W;o.py=mix('y')*H;
+  // close to the hoop, place the ball where its owner saw it relative to the rim, so a basket looks like a basket on every screen
+  const u=mix('u'),v=mix('v'),w=Math.max(0,Math.min(1,(5-Math.hypot(u,v))/3));
+  o.px+=(hoop.x+u*hoop.R-o.px)*w;o.py+=(hoop.y+v*hoop.R-o.py)*w}
+ function drawOthers(){ // other players: faded ball + name
  if(!room)return;
  for(const id in others){const o=others[id],p=room.players.find(q=>q.id==id);
-  if(!p||p.gone||p.id===me||T-o.seen>2)continue;
-  const h=hue(p),bx=o.x*W,by=o.y*H;
+  if(!p||p.gone||p.id===me||o.px==null||T-o.seen>3)continue;
+  const h=hue(p),bx=o.px,by=o.py;
    x.save();x.globalAlpha=.5;drawPowerBall(bx,by,o.a,p);x.globalAlpha=1;
   x.fillStyle='hsl('+h+',90%,78%)';x.font='700 '+Math.max(11,r*0.5)+'px Georgia,serif';x.textAlign='center';
   x.fillText(p.name,bx,by-r-6);x.restore()}}
-let arenaBackground=null;
+// The arena is painted once on its own canvas behind the game, and again only when the size changes.
 function drawBackground(){
- if(!arenaBackground||arenaBackground.width!==cv.width||arenaBackground.height!==cv.height){
-  arenaBackground=document.createElement('canvas');arenaBackground.width=cv.width;arenaBackground.height=cv.height;
-  const b=arenaBackground.getContext('2d');b.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+  const b=bgc.getContext('2d');b.setTransform(cv.width/W,0,0,cv.height/H,0,0);
   const wall=b.createLinearGradient(0,0,0,floorY);wall.addColorStop(0,'#07101e');wall.addColorStop(0.55,'#14283d');wall.addColorStop(1,'#0c1828');
   b.fillStyle=wall;b.fillRect(0,0,W,H);
   for(const f of [0.12,0.5,0.88]){
@@ -363,18 +397,17 @@ function drawBackground(){
   b.beginPath();b.moveTo(W/2,floorY+(H-floorY)*0.18);b.lineTo(W/2,H-(H-floorY)*0.15);b.stroke();
   b.beginPath();b.ellipse(W/2,floorY+(H-floorY)*0.515,Math.min(W*0.14,100),(H-floorY)*0.24,0,0,Math.PI*2);b.stroke();
   b.fillStyle='#263444';b.fillRect(0,floorY-4,W,4);
- }
- x.drawImage(arenaBackground,0,0,W,H);
 }
 function draw(){
- drawBackground();
+ x.clearRect(0,0,W,H);
  const bx=hoop.x+hoop.R+5,bt=hoop.y-H*0.17,bb=hoop.y+H*0.03;
  x.fillStyle='#55627a';x.fillRect(bx+14,bb,8,floorY-bb);
  x.fillStyle='#eef2f8';x.fillRect(bx,bt,14,bb-bt);
  x.strokeStyle='#d6402f';x.lineWidth=3;x.strokeRect(bx-24,hoop.y-H*0.07,24,H*0.07);
  drawPickups();drawOthers();
  if(hasPower('fire'))for(let i=0;i<trail.length;i++){const p=trail[i];x.globalAlpha=(i+1)/trail.length*0.45;x.fillStyle=i%2?'#ffb239':'#f44822';x.beginPath();x.arc(p.x,p.y,r*(i+1)/trail.length,0,7);x.fill()}x.globalAlpha=1;
- drawPowerBall(ball.x,ball.y,ball.a,shooter());
+ const ahead=state==='fly'?acc:0; // time since the last physics step
+ drawPowerBall(ball.x+ball.vx*ahead,ball.y+ball.vy*ahead,ball.a,shooter());
  const L=hoop.R*1.5+sway*hoop.R*0.3,sx=Math.sin(T*18)*sway*hoop.R*0.22,lx=hoop.x-hoop.R,rx=hoop.x+hoop.R;
  x.strokeStyle='rgba(255,255,255,.85)';x.lineWidth=1.3;
  for(let i=0;i<=6;i++){const f=i/6,tx=lx+(rx-lx)*f,bxn=hoop.x+(f-0.5)*hoop.R+sx;x.beginPath();x.moveTo(tx,hoop.y);x.lineTo(bxn,hoop.y+L);x.stroke()}
@@ -388,25 +421,31 @@ function draw(){
    for(let i=0;i<9;i++){for(let k=0;k<7;k++){vy+=G/240;px+=vx/240;py+=vy/240}x.beginPath();x.arc(px,py,Math.max(2,4-i*0.2),0,7);x.fill()}}}
  const big=Math.max(28,r*1.7);x.textAlign='center';
  if(state==='idle'&&!drag&&isMine()&&shooter().score===0){x.font=Math.max(14,r*0.62)+'px Georgia,serif';x.fillStyle='rgba(255,255,255,.8)';
-  x.fillText('Click the ball, drag upward, then release. The hoop moves faster as you score.',W/2,H-18)}
+  x.fillText('Touch the ball, drag upward, then release. The hoop moves faster as you score.',W/2,H-18)}
  if(cdT>0){x.globalAlpha=Math.min(1,cdT*2);x.fillStyle='#ffd27a';x.font='700 '+big*(cdTxt==='Start!'?2:3)+'px Georgia,serif';x.fillText(cdTxt,W/2,H*0.45);x.globalAlpha=1}
  if(msgT>0){x.globalAlpha=Math.min(1,msgT*2);x.fillStyle='#ffd27a';x.font='700 '+big+'px Georgia,serif';x.fillText(msg,W/2,H*0.22);x.globalAlpha=1}}
 
-function loop(n){requestAnimationFrame(loop);const dt=Math.min(0.1,(n-last)/1000);last=n;T+=dt;
+function moveHoop(dt){ // the same formula as the server, so the hoop never waits for the network
+ if(!room.hoop)return;hoopJump*=Math.exp(-6*dt);
+ const y=(Court.heightAt(room.hoop,powerNow())+hoopJump)*H;hoop.vy=dt>0?(y-hoop.y)/dt:0;
+ if(Math.abs(hoop.vy)>H*2){hoop.y=y;hoop.vy=0;net.rel=null}}
+function loop(n){requestAnimationFrame(loop);const real=(n-last)/1000,dt=Math.max(0,Math.min(0.1,real));last=n;T+=dt;
+ if(clockGoal!=null)clockOffset+=(clockGoal-clockOffset)*Math.min(1,dt*2);
  const s=shooter();
  if(s){timeLeft=Math.max(0,timeLeft-dt);
-  if(isMine()){
-   if(hy!=null)hoop.y+=(hy*H-hoop.y)*Math.min(1,dt*20);
-   acc+=dt;while(acc>=H_STEP){step(H_STEP);acc-=H_STEP}
-   if(powerMode()){
-    if(state==='fly'&&hasPower('fire')){trail.push({x:ball.x,y:ball.y});if(trail.length>16)trail.shift()}else trail=[];
-   }
-   updatePowerHud();
-   sendT+=dt;if(sendT>0.05){sendT=0;send({t:'ball',x:+(ball.x/W).toFixed(3),y:+(ball.y/H).toFixed(3),a:+ball.a.toFixed(2),h:+(hoop.y/H).toFixed(3)})}
-  }else if(tgt){ball.x+=(tgt.x*W-ball.x)*0.5;ball.y+=(tgt.y*H-ball.y)*0.5;ball.a=tgt.a;hoop.y+=(tgt.h*H-hoop.y)*0.5}
-  for(const k in others){const o=others[k];if(o.tx==null)continue;o.x+=(o.tx-o.x)*.4;o.y+=(o.ty-o.y)*.4;o.a=o.ta}
-  const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=fmt(t);$('tm').className=t<=5?'low':''}}
- sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);cdT=Math.max(0,cdT-dt);draw()}
+  for(const k in others)placeOther(others[k]);
+  moveHoop(dt);const goal=hoop.y+hoop.vy*dt;
+  // the hoop moves with every physics step, together with the ball, so the ball can never skip past the rim
+  acc+=dt;while(acc>=H_STEP){hoop.y+=hoop.vy*H_STEP;step(H_STEP);acc-=H_STEP}
+  if(state!=='fly')hoop.y=goal;
+  if(powerMode()&&state==='fly'&&hasPower('fire')){trail.push({x:ball.x,y:ball.y});if(trail.length>16)trail.shift()}else if(trail.length)trail=[];
+  updatePowerHud();
+  sendT+=dt;if(sendT>(state==='fly'?0.033:1))sendBall();
+  const t=Math.ceil(timeLeft);if(t!==lastT){lastT=t;$('tm').textContent=fmt(t);$('tm').className=t<=5?'low':''}
+  // on a slow device, draw fewer pixels rather than fewer frames
+  if(real<0.25){slow=slow*0.97+real*0.03;if(slow>0.024&&quality>1){quality=Math.max(1,quality-0.5);slow=0;sizeCanvas()}}}
+ sway=Math.max(0,sway-dt*0.9);msgT=Math.max(0,msgT-dt);cdT=Math.max(0,cdT-dt);
+ if(needDraw||room&&(room.state==='play'||room.state==='count')){needDraw=false;draw()}}
 addEventListener('resize',layout);layout();requestAnimationFrame(loop);
 </script>
 </body>

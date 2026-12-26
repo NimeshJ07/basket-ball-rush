@@ -23,7 +23,22 @@ Two power-ups drop from above the screen when play starts. Another drops every 3
 
 This game has no walking, jumping, or tackling avatars: Boost affects basketball movement, and Shield affects ball-to-ball blocks. Different abilities can coexist. Collecting the same ability refreshes its duration rather than multiplying its strength. Golden takes priority over Fire: a basket awards 5, not 7 points, while both are active. Fire or Golden must still be active when the basket is scored; otherwise a basket awards the normal 1 point. Timers use the server clock and continue during disconnection; every replay clears all abilities, scores, and pickups.
 
+## Rooms
+
+- **Starting early:** once 2 players have joined, anyone in the lobby can press **Start now**. A full room still starts by itself.
+- **Leaving and returning:** **Leave** is available during a game. The seat and score are kept, and the menu shows **Rejoin game** until the round ends. The same applies if the connection drops. After the round ends the seat is released.
+
+## How it stays smooth
+
+- The hoop is a formula of the server clock (`court.js`), so every device computes the same position itself.
+- Ball positions are sent together about 30 times a second and shown 120 ms in the past, gliding between known points.
+- The arena is painted once on a separate canvas, balls and glows are reused images, and slow devices drop resolution before frame rate.
+
+## When a basket counts
+
+The ball must enter the rim from above and go well inside the net, measured against the moving hoop. The net holds the ball sideways while it falls through, so a counted basket always looks like one. Other players' balls are drawn relative to the rim as their owner saw them.
+
 ## Validation
 
 - `npm run build`: checks server and shared-rule JavaScript syntax.
-- `npm test`: tests synchronized falling positions, desktop/mobile collision geometry, rejection of taps and idle/distant collection, contested pickups, score deduplication, basket-only Golden/Fire points, compact rendering, effect expiry, and label-free basketballs. Tests use Node's built-in runner with simulated server/browser environments; no extra packages are required.
+- `npm test`: tests hoop motion, basket detection with a moving hoop, starting early, leaving and rejoining. Uses Node's built-in runner.
